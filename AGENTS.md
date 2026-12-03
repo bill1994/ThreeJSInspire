@@ -1,14 +1,14 @@
-# 故事项目指南：《记忆碎片》
+# 故事项目指南：《正午之前》（旧暂名《记忆碎片》）
 
 ## 项目概览
 
-本项目是依托 Three.js 飞行体验的中文互动故事《记忆碎片》（暂名），当前处于故事开发与探索阶段。本文件仅面向故事创作相关 Agent；代码开发与渲染管线说明见 [README.md](README.md)。
+本项目是依托 Three.js 飞行体验的中文互动故事《正午之前》（旧暂名《记忆碎片》），已完成 22 张纪念卡正文与全套外围界面文案定稿。本文件仅面向故事创作相关 Agent；代码开发与渲染管线说明见 [README.md](README.md)。
 
 ## 作者区与只读参考
 
 以下既有文件为只读参考，故事创作 Agent 不得直接修改：
 
-- [docs/superpowers/specs/2026-11-28-memory-fragment-story-outline.md](docs/superpowers/specs/2026-11-28-memory-fragment-story-outline.md) — 当前故事大纲第四稿（2026-12-02，待终审）。该稿方向与质感已较接近终稿，但作者确认距离定稿仍有差距；文档内第 8 节写作约束、三幕结构、15 片文案与物件对照均仍属待终审草案，不得自动视为已锁定的 Canon 或最终文风。
+- [docs/superpowers/specs/2026-11-28-memory-fragment-story-outline.md](docs/superpowers/specs/2026-11-28-memory-fragment-story-outline.md) — 历史第四稿大纲存档（只读参考）。当前经作者终审定稿的第五稿见 [work/drafts/story-outline-v5.md](work/drafts/story-outline-v5.md)，已确认的设定与 22 张纪念卡正文已同步入库 `kb/`。
 - [docs/superpowers/specs/2026-11-28-memory-fragment-gameplay-design.md](docs/superpowers/specs/2026-11-28-memory-fragment-gameplay-design.md) — 玩法设计参考，用于了解故事载体与交互边界（如三幕天色、记忆碎片与纪念卡展示、收集册、纸鸟群交互）。
 - `src/`、`assets/`、`public/`、`scripts/` 与其他 `docs/superpowers/` 文档 — 游戏代码与工程文档。尤其是 [src/subtitles.ts](src/subtitles.ts) 里的 8 条飞行状态字幕独立于剧情文本，故事工作不得修改。
 
@@ -16,22 +16,22 @@
 
 `kb/` 采用轻量结构，**只记录作者明确确认的设定与定稿事实**；所有脑暴、探索中的大纲、未定稿件和审稿意见一律放在 `work/`：
 
-- `kb/vocab.md` — 统一术语表、别名与易混概念边界。
-- `kb/canon/` — 已定稿的硬设定与经作者确认的剧情事实（当前为空）。
-- `kb/characters/` — 人物定稿档案，每人一页（当前为空）。
-- `kb/world/` — 物件、核心母题、梦境载体规则等设定页（当前为空）。
-- `kb/timeline/` — 经确认的故事时间线（当前为空）。
-- `kb/samples/` — 经作者认可、代表目标声音的样稿（当前为空）。
-- `kb/styles/` — 由认可样稿或作者确认的文风目标提炼出的文风档案（当前为空）。
+- [kb/vocab.md](kb/vocab.md) — 统一术语表、已定稿专名与易混概念边界。
+- `kb/canon/` — 已定稿的硬设定与经作者确认的剧情事实（见 [kb/canon/story-core.md](kb/canon/story-core.md)）。
+- `kb/characters/` — 人物定稿档案，每人一页（[林川](kb/characters/lin-chuan.md)、[林海生](kb/characters/lin-haisheng.md)、[吴玉珍](kb/characters/wu-yuzhen.md)）。
+- `kb/world/` — 物件、核心母题、梦境载体规则等设定页（见 [kb/world/memory-objects.md](kb/world/memory-objects.md)）。
+- `kb/timeline/` — 经确认的故事时间线（见 [kb/timeline/main-timeline.md](kb/timeline/main-timeline.md)）。
+- `kb/samples/` — 经作者认可、代表目标声音的样稿与定稿界面文案（见 [22 张纪念卡正文](kb/samples/memory-fragment-final-cards.md) 与 [外围及界面文案](kb/samples/ui-and-peripheral-copy.md)）。
+- `kb/styles/` — 由认可样稿与作者确认的文风目标提炼出的文风档案（见 [kb/styles/narrative-voice.md](kb/styles/narrative-voice.md)）。
 - `kb/issues/` — 跨片段/跨幕追踪的叙事问题、口癖或连贯性问题（当前为空）。
 
 工作区 `work/` 分为 `work/outline/`、`work/drafts/`、`work/critique-reports/`、`work/brainstorm/`，存放全部进行中的内容。
 
 ## 文风与声音
 
-- **当前状态**：尚无正式样稿，也未建立 `kb/styles/` 文风档案。
-- **参考边界**：`2026-11-28-memory-fragment-story-outline.md`（第四稿）整体偏向克制、写实、留白的第一人称物象白描，已较接近目标基调，但作者确认距离终稿仍有差距——**可作为后续打磨起点，不得将其句式节奏或第 8 节约束锁死为最终文风范本**。
-- **待定稿项**：具体语感打磨、留白程度、是否加入轻微方言口吻以及人物/行业细节，待在 `work/` 中迭代至作者认可后，再存入 `kb/samples/` 并提炼 `kb/styles/`。
+- **当前状态**：已完成 22 张定稿纪念卡样本与全套外围界面文案入库（[kb/samples/memory-fragment-final-cards.md](kb/samples/memory-fragment-final-cards.md)、[kb/samples/ui-and-peripheral-copy.md](kb/samples/ui-and-peripheral-copy.md)），并已提炼出项目文风档案（[kb/styles/narrative-voice.md](kb/styles/narrative-voice.md)）。
+- **核心基调**：克制、写实、留白的第一人称物象白描，自然生活口语（不加显性地域方言词，正文统一用“我 / 爸 / 妈”），按“少年 → 青年 → 二十六岁”三幕分层递进，不写说教总结句或煽情台词。
+- **可选留白项**：老家具体城市暂未锁定，后续若需确立再补充进 `kb/`。
 
 ## 协作约定
 
