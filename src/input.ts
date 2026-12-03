@@ -63,19 +63,25 @@ function applyRadial(sx: number, sy: number, span: number, out: Steer): void {
  * measures travel from that anchor, so the stick self-centres on release and a
  * tap (no travel) is a no-op instead of a jump.
  */
-export function initInput(canvas: HTMLCanvasElement, radiusPx: number = STEER_RADIUS_PX): InputHandle {
+export function initInput(
+  canvas: HTMLCanvasElement,
+  radiusPx: number = STEER_RADIUS_PX,
+  onTap?: (clientX: number, clientY: number) => void,
+): InputHandle {
   const steer: Steer = { x: 0, y: 0 };
   const span = radiusPx - DEADZONE_PX;
 
   let activeId: number | null = null;
   let anchorX = 0;
   let anchorY = 0;
+  let maxTravel = 0;
 
   const onPointerDown = (e: PointerEvent): void => {
     if (activeId !== null) return;
     activeId = e.pointerId;
     anchorX = e.clientX;
     anchorY = e.clientY;
+    maxTravel = 0;
     steer.x = 0;
     steer.y = 0;
     try {
@@ -88,12 +94,16 @@ export function initInput(canvas: HTMLCanvasElement, radiusPx: number = STEER_RA
 
   const onPointerMove = (e: PointerEvent): void => {
     if (activeId === null || e.pointerId !== activeId) return;
-    applyRadial(e.clientX - anchorX, e.clientY - anchorY, span, steer);
+    const dx = e.clientX - anchorX;
+    const dy = e.clientY - anchorY;
+    maxTravel = Math.max(maxTravel, Math.hypot(dx, dy));
+    applyRadial(dx, dy, span, steer);
     if (e.cancelable) e.preventDefault();
   };
 
   const release = (e: PointerEvent): void => {
     if (activeId === null || e.pointerId !== activeId) return;
+    const isTap = e.type === 'pointerup' && maxTravel <= DEADZONE_PX;
     activeId = null;
     steer.x = 0;
     steer.y = 0;
@@ -102,6 +112,7 @@ export function initInput(canvas: HTMLCanvasElement, radiusPx: number = STEER_RA
     } catch {
       /* already released */
     }
+    if (isTap) onTap?.(e.clientX, e.clientY);
   };
 
   const onContextMenu = (e: Event): void => e.preventDefault();

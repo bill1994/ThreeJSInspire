@@ -171,8 +171,9 @@ describe('stallCueId（FLT-03）', () => {
     expect(stallCueId(0.3, true)).toBe('stall_warn');
     expect(stallCueId(0.3, false)).toBeNull();
   });
-  it('分派点真的换用了 stall_warn（源码 pin）', () => {
+  it('音频分派仍保留 stall / stallWarn 双态（已移除飞行状态字幕）', () => {
     const src = sources['./game.ts'];
-    expect(src).toMatch(/else if \(state\.stallWarn\) showCue\('stall_warn'\)/);
+    expect(src).toMatch(/audio\.pulse\('stall'\)/);
+    expect(src).toMatch(/else if \(warnEdge\) audio\.pulse\('stallWarn'\)/);
   });
 });

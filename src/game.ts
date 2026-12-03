@@ -26,7 +26,6 @@ import { STALL, stall01 } from './stall';
 import { SKIM, skim01, waterHit01 } from './skim';
 import { IN_CLOUD, cloudProximity01, veilTintCss, whiteout01, WHITEOUT_MAX, type CloudBlob } from './in-cloud';
 import type { Comfort } from './comfort';
-import { initSubtitles, createCues } from './subtitles';
 import { portraitAspect } from './portrait';
 
 export { smoothCamera };
@@ -54,6 +53,10 @@ export interface GameHandles {
    * arrives here instead.
    */
   setQuality(high: boolean): void;
+  setHudVisible(visible: boolean): void;
+  setTimeControlVisible(visible: boolean): void;
+  addTrauma(amount: number): void;
+  applySlowdown(durationS: number): void;
   dispose(): void;
 }
 
@@ -695,6 +698,10 @@ function noopHandles(): GameHandles {
     setClouds(): void {},
     setPose(): void {},
     setQuality(): void {},
+    setHudVisible(): void {},
+    setTimeControlVisible(): void {},
+    addTrauma(): void {},
+    applySlowdown(): void {},
     dispose(): void {},
   };
 }
@@ -705,6 +712,7 @@ export async function initGame(opts: {
   motionRefined?: boolean;
   timeOfDay?: import('./hud').TimeOfDayControl;
   headlight?: import('./hud').HeadlightControl;
+  onTap?: (clientX: number, clientY: number) => void;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   canvas: HTMLCanvasElement;
@@ -740,7 +748,6 @@ export async function initGame(opts: {
   let streaks: ReturnType<typeof initStreaks> | null = null;
   let mistDrops: ReturnType<typeof import('./sea/mist-drops').initMistDrops> | undefined;
   let hud: HudHandle | null = null;
-  let subs: ReturnType<typeof initSubtitles> | null = null;
   let audio: AudioHandle | null = null;
   let disposed = false;
 
@@ -751,7 +758,7 @@ export async function initGame(opts: {
 
   try {
     plane = await initPlane(scene);
-    input = initInput(canvas);
+    input = initInput(canvas, undefined, opts.onTap);
     rig = initCameraRig(camera, opts.camTuning, opts.groundHeight);
     feel = initFeel(scene,opts.motionRefined);
     feel.setShakeScale(comfortShake);
@@ -787,13 +794,6 @@ export async function initGame(opts: {
       void err;
       hud = null;
     }
-    try {
-      subs = hud ? initSubtitles(hud.element) : null;
-    } catch (err) {
-      console.warn('[porco] subtitles unavailable');
-      void err;
-      subs = null;
-    }
   } catch (err) {
     console.error('[porco] initGame failed to mount', err);
     return noopHandles();
@@ -801,7 +801,6 @@ export async function initGame(opts: {
 
   const state = createFlightState(opts.startY);
   const director = createDirector();
-  const cues = createCues();
   const pose: FlightPose = { pos: state.pos, forward: { x: 0, y: 0, z: -1 }, bank: 0, speed01: 0 };
   const readout: HudReadout = defaultHudReadout();
   const floats: FloatPair = [new FloatContact(), new FloatContact()];
@@ -830,8 +829,7 @@ export async function initGame(opts: {
   let gFlash = 0;
   let lastG = -1;
   let lastPhase: FlightPhase = 'cruise';
-  let takeoffShown = false;
-  let breatheShown = false;
+  let slowdownRemaining = 0;
   let cloudBlobs: readonly CloudBlob[] = [];
   let whiteoutHold = false;
   const spiral = createSpiralState();
@@ -894,6 +892,20 @@ export async function initGame(opts: {
       streaks?.setQuality(high);
       mistDrops?.setQuality(high);
     },
+    setHudVisible(visible: boolean): void {
+      hud?.setVisible(visible);
+    },
+    setTimeControlVisible(visible: boolean): void {
+      hud?.setTimeControlVisible(visible);
+    },
+    addTrauma(amount: number): void {
+      feel?.addTrauma(amount);
+    },
+    applySlowdown(durationS: number): void {
+      if (!Number.isFinite(durationS) || durationS <= 0) return;
+      slowdownRemaining = Math.max(slowdownRemaining, durationS);
+      state.speed = Math.min(state.speed, FLIGHT.MIN_SPEED);
+    },
     update(t: number, dt: number): void {
       if (disposed || !plane || !input || !rig || !feel) return;
       syncAspect(); // cheap guard against a renderer resize landing mid-frame
@@ -909,6 +921,10 @@ export async function initGame(opts: {
 
       // 1. flight model
       stepFlight(state, d, input.steer, opts.groundHeight);
+      if (slowdownRemaining > 0) {
+        slowdownRemaining = Math.max(0, slowdownRemaining - d);
+        state.speed = Math.min(state.speed, FLIGHT.MIN_SPEED);
+      }
 
       // 2. visual attitude
       plane.group.position.set(state.pos.x, state.pos.y, state.pos.z);
@@ -1039,41 +1055,7 @@ export async function initGame(opts: {
       // Instantaneous sink, positive downward — the same expression integrate() uses, but read
       // from the state after the move so the spiral gate sees the dive the camera is showing.
       const sinkNow = -(Math.sin(state.pitch) * state.speed + state.vy);
-      const swallowDive = stepSpiral(spiral, state.bank, sinkNow, d);
-
-      // 5.6 subtitles: one shot per cue, edges read off the same state the HUD shows.
-      if (subs) {
-        const sub = subs;
-        const showCue = (cue: string): void => {
-          const id = cues.nextLine(cue);
-          if (id) {
-            sub.show(id);
-            audio?.pulse('line');
-          }
-        };
-        if (!takeoffShown) {
-          takeoffShown = true;
-          showCue('takeoff');
-        }
-        if (camCloud01 > 0.9) showCue('cloud');
-        // Priority per the design review: a stall warning outranks a low-altitude warning,
-        // which outranks the dive flavour cues. Mutual exclusion matters because all four
-        // conditions can be true on the same frame, and two title cards cannot share it.
-        // FLT-03 预警/事件双卡：stallWarn 先行（'stall_warn'），真破 0.5 才升 'stall'；
-        // 两者 id 不同，warn 先弹、event 后顶掉，单行显示。
-        if (state.stall > 0.5) showCue('stall');
-        else if (state.stallWarn) showCue('stall_warn');
-        else if (state.pos.y <= FLIGHT.ALT_MIN + 6) showCue('low');
-        else if (swallowDive) showCue('swallow');
-        else if (dive01 > 0.6) showCue('dive');
-        // The settle beat: ten seconds in, once the aircraft is genuinely cruising rather
-        // than mid-climb, the short exhales. One shot per run — it is the film's last line.
-        if (!breatheShown && clock >= BREATHE_AT && state.phase === 'cruise' && state.stall < 0.2) {
-          breatheShown = true;
-          showCue('breathe');
-        }
-        subs.update(d);
-      }
+      stepSpiral(spiral, state.bank, sinkNow, d);
 
       // 6. audio + HUD readouts
       if (audio) {
@@ -1181,7 +1163,6 @@ export async function initGame(opts: {
       streaks?.dispose();
       mistDrops?.dispose();
       hud?.dispose();
-      subs?.dispose();
       audio?.dispose();
       plane?.dispose();
       input = null;
@@ -1189,7 +1170,6 @@ export async function initGame(opts: {
       feel = null;
       streaks = null;
       hud = null;
-      subs = null;
       audio = null;
       plane = null;
     },

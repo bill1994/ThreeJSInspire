@@ -50,6 +50,7 @@ export interface HudHandle {
   element: HTMLElement;
   update(readout: HudReadout): void;
   setVisible(visible: boolean): void;
+  setTimeControlVisible(visible: boolean): void;
   /**
    * HUD 折叠（2026-11-14）：常态是右上角一枚 `+ UI` 芯片，点开才是完整面板。
    * 外部只通过这里改状态——按钮与外部入口写同一个 `applyCollapsed`，不会打架。
@@ -224,9 +225,11 @@ export function initHud(opts: { onBusChange?: (bus: Bus, slider01: number) => vo
   const mixer = doc.createElement('div');
   mixer.className = 'porco-panel porco-mixer';
   let refreshTime = (): void => {};
+  let timeBox: HTMLElement | null = null;
   if (opts.timeOfDay) {
     const control = opts.timeOfDay;
     const time = doc.createElement('div');
+    timeBox = time;
     time.className = 'porco-time';
     const heading = doc.createElement('label');
     heading.className = 'porco-time__heading';
@@ -331,7 +334,7 @@ export function initHud(opts: { onBusChange?: (bus: Bus, slider01: number) => vo
   status.textContent = '';
   const hint = doc.createElement('div');
   hint.className = 'porco-hint';
-  hint.textContent = 'DRAG TO STEER';
+  hint.hidden = true;
   // CC-BY attribution for the aircraft's proportions reference. It has to be visible in the
   // running build, not only in the README — the licence covers distribution of the work that
   // was derived from it, and that work is what ships in the GLB.
@@ -457,6 +460,9 @@ export function initHud(opts: { onBusChange?: (bus: Bus, slider01: number) => vo
     },
     setVisible(visible: boolean): void {
       root.style.display = visible ? '' : 'none';
+    },
+    setTimeControlVisible(visible: boolean): void {
+      if (timeBox) timeBox.hidden = !visible;
     },
     /** 折叠/展开 HUD 外壳。常态折叠；外部调用（QA、后续自动收起）只走这里。 */
     setCollapsed(v: boolean): void {

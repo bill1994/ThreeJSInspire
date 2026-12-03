@@ -76,6 +76,7 @@ import { sunColorFor } from './sun-color';
 import { initPost, usePost, type PostHandle } from './post';
 import { portraitAspect } from './portrait';
 import { camPreset, palettePreset, paletteToTrackPatch, postPreset } from './visual-presets';
+import { initStory, type StoryControllerHandle } from './story/story-controller';
 
 const PORTRAIT = 9 / 16;
 
@@ -164,6 +165,8 @@ function setStatus(text: string, fadeAfterMs = 0): void {
 let world: WorldHandles | null = null;
 let game: GameHandles | null = null;
 let post: PostHandle | null = null;
+let story: StoryControllerHandle | null = null;
+let onCanvasTap: (() => void) | null = null;
 
 interface Renderer {
   backend?: { device?: { queue: { onSubmittedWorkDone(): Promise<void> } } };
@@ -366,6 +369,7 @@ async function boot(): Promise<void> {
         get: () => tod,
         set: (h) => selectTimeFromUi(h),
       },
+      onTap: () => onCanvasTap?.(),
       scene,
       camera,
       canvas,
@@ -582,6 +586,12 @@ async function boot(): Promise<void> {
    */
   const stepFrame = (dt: number): void => {
     const stepDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0;
+    if (story?.isPaused()) {
+      story.stepPaused(stepDt);
+      syncSun();
+      renderFlightView(game?.pose());
+      return;
+    }
     elapsed += stepDt;
     if (dt > 0) frameMs.push(dt * 1000);
 
@@ -618,6 +628,7 @@ async function boot(): Promise<void> {
     farField.update(camera.position.x, camera.position.z, camera.position.y, _viewDir.x, _viewDir.z, elapsed, camera);
     // Publish only clouds admitted after terrain clearance and recycling.
     game?.setClouds(world?.blobs ?? []);
+    story?.stepFlight(stepDt, plane, camera);
     renderFlightView(plane);
   };
 
@@ -902,6 +913,23 @@ async function boot(): Promise<void> {
     }
   }
 
+  try {
+    story = initStory({
+      scene,
+      search: location.search,
+      groundHeight: archipelago?.heightAt ?? island?.terrain.heightAt,
+      setSkyHours: (h) => qa.setTod(h),
+      setSkyPatch: (p) => qa.setTrackPatch(p),
+      setHudVisible: (v) => game?.setHudVisible(v),
+      setTimeControlVisible: (v) => game?.setTimeControlVisible(v),
+    });
+    onCanvasTap = () => story?.handleTap();
+    story.syncInitialSky();
+  } catch (err) {
+    console.warn('[porco] story layer unavailable, falling back to free flight', err);
+    story = null;
+  }
+
   if (!qaFrozen) {
     let recordFlightFrame: ((now: number, z: number) => void) | undefined;
     if (meadowPass && canvas.parentElement) {
@@ -948,7 +976,7 @@ async function boot(): Promise<void> {
       recordFlightFrame?.(now,game?.pose().z ?? camera.position.z);
     });
   }
-  Object.assign((window as unknown as Record<string, Record<string, unknown>>).__porco, { qa });
+  Object.assign((window as unknown as Record<string, Record<string, unknown>>).__porco, { qa, story });
   setStatus(worldLabel, 6000);
   if (loadingScreen) loadingScreen.hidden = true;
   if (canvas.parentElement) canvas.parentElement.inert = false;
