@@ -460,7 +460,8 @@ function stepCruise(state: FlightState, d: number, sx: number, sy: number, mode:
   const pathPitch = mode === 'v2' ? state.gamma : state.pitch;
   const clearance = Math.max(0, state.pos.y - SKIM.DECK_Y);
   const descent = Math.max(0, -Math.sin(pathPitch) * state.speed - state.vy);
-  const safePitch = -Math.asin(Math.min(1, Math.max(0.10, clearance / Math.max(1, state.speed * 0.9))));
+  const safeLookT = mode === 'v2' ? 1.15 : 0.9;
+  const safePitch = -Math.asin(Math.min(1, Math.max(0.10, clearance / Math.max(1, state.speed * safeLookT))));
   let pitchTarget = descent > 0 ? Math.max(stickPitch, safePitch) : stickPitch;
   if (inCushion) pitchTarget = Math.max(pitchTarget, SKIM.PITCH_FLOOR_DEEP);
   if (inFloor) {

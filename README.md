@@ -40,6 +40,7 @@ npm run smoke        # 结构自检：模块、资源、GLB 魔数
 | `?bloom=<0..1>` / `?dof=0\|1` | 单旋钮覆盖：bloom 阈值 / DOF 诚实开关（预设之上再盖一层） |
 | `?cam=<lowChase\|highWide\|acro\|dist,height>` | 追机位：预设或 `距离,高度`（如 `?cam=18,3.5`），fovKick/bank 仍归导演逐帧驱动 |
 | `?fov=<30..100>` | 基准垂直 FOV（默认 60），竖屏构图重调时用 |
+| `?feel=v1` | 切回旧版飞行手感与镜头（默认为 v2 手感） |
 | `?qa=frozen` | 停掉动画循环，帧完全可复现（配合 `__porco.qa.step()` 手动推进） |
 
 页面左下角的启动条显示 `backend · worldLabel`（默认 `sky + sea + puffs`，
@@ -86,6 +87,9 @@ __porco.qa.describe()// 抓帧所需的全部可复现信息 + renderer.info
 | `src/plane.ts` | GLB 加载 + 三级姿态包装 + 占位机（缺资源也能飞） |
 | `src/input.ts` | Pointer Events 单一通路，4 px 死区，径向死区 |
 | `src/camera-rig.ts` | 跟随相机：死区、指数平滑、FOV kick |
+| `src/camera-rig-v2.ts` | 跟随相机 v2：弹簧追踪、无世界轴死区、轨迹前瞻、悬停推镜、转弯前瞻、局部震动 |
+| `src/feel-mode.ts` | `?feel=` 手感版本开关解析（默认 `v2`，`?feel=v1` 回退旧版） |
+| `src/flight-v2.ts` | 飞行手感 v2 纯数学：非对称俯仰弹簧、机头/轨迹分离、低速抬头权限 |
 | `src/director.ts` | 相机作为导演：接管/交还，不拥有常量 |
 | `src/spiral.ts` / `src/stall.ts` / `src/skim.ts` | 三个玩法判据：螺旋俯冲 / 失速 / 掠海 |
 | `src/feel.ts` | trauma 抖动 + 翼尖尾迹池 |

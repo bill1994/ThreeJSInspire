@@ -29,13 +29,15 @@ export const CAMERA_V2 = {
   /** Horizontal chase spring natural frequency (rad/s). */
   POS_OMEGA_H: 5,
   /** Vertical chase spring natural frequency (rad/s, softer so climbs/dives frame aircraft first). */
-  POS_OMEGA_V: 3.5,
+  POS_OMEGA_V: 3.2,
   /** Minimum boom distance at low speed (m). */
   DIST_MIN: 38,
   /** Maximum boom distance at top speed (m). */
   DIST_MAX: 44,
-  /** Exponential smoothing rate for path pitch follow (1/s). */
-  PITCH_LAMBDA: 2.5,
+  /** Critically damped 2nd-order natural frequency for path pitch follow (rad/s). */
+  PITCH_LAMBDA: 3.0,
+  /** Vertical lookahead distance during climbs (m), keeping sky open above the plane. */
+  CLIMB_LOOKAHEAD: 10.9,
   /** Hover push-in distance toward the aircraft (m). */
   HOVER_PUSH: 3,
   /** Seconds to ramp hover push-in to full. */
@@ -104,6 +106,7 @@ export function initCameraRigV2(
   const trackX = { x: 0, v: 0 };
   const trackY = { x: 0, v: 0 };
   const trackZ = { x: 0, v: 0 };
+  const pathPitchState = { x: 0, v: 0 };
   const camPos = new THREE.Vector3();
   const aim = new THREE.Vector3();
   const aimSmooth = new THREE.Vector3();
@@ -116,7 +119,6 @@ export function initCameraRigV2(
   let prevFx = 0;
   let prevFz = -1;
   let yawRateSmooth = 0;
-  let pathPitch = 0;
   let pushT = 0;
   let fov = baseFov;
   let roll = 0;
@@ -152,7 +154,8 @@ export function initCameraRigV2(
       prevFx = fx;
       prevFz = fz;
       yawRateSmooth = 0;
-      pathPitch = targetPathPitch;
+      pathPitchState.x = targetPathPitch;
+      pathPitchState.v = 0;
       pushT = 0;
       roll = -bank * tuningNow.bankFollow;
       fov = baseFov + tuningNow.fovKick * speed01;
@@ -180,7 +183,7 @@ export function initCameraRigV2(
       prevFz = fz;
       yawRateSmooth += (rawYawRate - yawRateSmooth) * expAlpha(d, CAMERA_V2.TURN_LOOK_LAMBDA);
 
-      pathPitch += (targetPathPitch - pathPitch) * expAlpha(d, CAMERA_V2.PITCH_LAMBDA);
+      springTrack(pathPitchState, targetPathPitch, 0, CAMERA_V2.PITCH_LAMBDA, d);
 
       if (pose.hover) {
         pushT = clamp(pushT + d / CAMERA_V2.HOVER_PUSH_IN, 0, 1);
@@ -199,6 +202,7 @@ export function initCameraRigV2(
     const boomBase = CAMERA_V2.DIST_MIN + (CAMERA_V2.DIST_MAX - CAMERA_V2.DIST_MIN) * speed01;
     const boom = Math.max(4, boomBase * distScale - CAMERA_V2.HOVER_PUSH * push01);
 
+    const pathPitch = pathPitchState.x;
     const orbitPitch = clamp(pathPitch * tuningNow.pitchFollow, -CAM_PITCH_DOWN_MAX, CAM_PITCH_UP_MAX);
     const cp = Math.cos(orbitPitch);
     const sp = Math.sin(orbitPitch);
@@ -218,6 +222,7 @@ export function initCameraRigV2(
     }
 
     const lead = CAM_LOOKAHEAD * (0.35 + 0.65 * speed01);
+    const leadY = pathPitch > 0 ? CAMERA_V2.CLIMB_LOOKAHEAD : lead;
     const cPath = Math.cos(pathPitch);
     const sPath = Math.sin(pathPitch);
     const turnOffset = clamp(
@@ -230,7 +235,7 @@ export function initCameraRigV2(
     const rightZ = fx;
     aim.set(
       trackX.x + fx * cPath * lead + rightX * turnOffset,
-      trackY.x + CAM_AIM_HEIGHT + sPath * lead,
+      trackY.x + CAM_AIM_HEIGHT + sPath * leadY,
       trackZ.x + fz * cPath * lead + rightZ * turnOffset,
     );
     if (d === 0) {
