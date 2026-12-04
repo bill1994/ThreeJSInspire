@@ -49,8 +49,8 @@ describe('expoCurve', () => {
   });
 
   it('softens the middle for fine altitude trims', () => {
-    expect(expoCurve(0.5)).toBeCloseTo(0.5 * (0.35 + 0.65 * 0.25), 9);
-    expect(expoCurve(0.1)).toBeLessThan(0.04);
+    expect(expoCurve(0.5)).toBeCloseTo(0.5 * (0.6 + 0.4 * 0.25), 9);
+    expect(expoCurve(0.1)).toBeLessThan(0.065);
   });
 
   it('is odd and monotonic', () => {

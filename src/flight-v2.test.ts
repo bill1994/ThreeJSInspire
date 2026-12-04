@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { gammaFollow, noseUpAuthority, stepPitchSpring, type PitchSpring } from './flight-v2';
+import { FLIGHT_V2, gammaFollow, noseUpAuthority, stepPitchSpring, type PitchSpring } from './flight-v2';
 import { createFlightState, stepFlight } from './game';
 
 const run = (s: PitchSpring, target: number, secs: number, dt = 1 / 60, log?: number[]) => {
@@ -11,20 +11,20 @@ const run = (s: PitchSpring, target: number, secs: number, dt = 1 / 60, log?: nu
 };
 
 describe('stepPitchSpring', () => {
-  it('commands crisply: 0 -> 0.6 rad reaches 90% within 0.35 s, overshoot <= 2%', () => {
+  it('commands with weight: 0 -> 0.6 rad reaches 90% within 0.7 s, overshoot <= 2%', () => {
     const log: number[] = [];
-    run({ pitch: 0, vel: 0 }, 0.6, 1.0, 1 / 60, log);
-    expect(log[Math.round(0.35 * 60) - 1]).toBeGreaterThanOrEqual(0.54);
+    run({ pitch: 0, vel: 0 }, 0.6, 1.4, 1 / 60, log);
+    expect(log[Math.round(0.7 * 60) - 1]).toBeGreaterThanOrEqual(0.54);
     expect(Math.max(...log)).toBeLessThanOrEqual(0.612);
   });
 
   it('releases slowly with a small overshoot: 0.6 -> 0', () => {
     const log: number[] = [];
-    run({ pitch: 0.6, vel: 0 }, 0, 2.5, 1 / 60, log);
+    run({ pitch: 0.6, vel: 0 }, 0, 3.0, 1 / 60, log);
     expect(log[Math.round(0.5 * 60) - 1]).toBeGreaterThan(0.03);
     expect(Math.min(...log)).toBeGreaterThanOrEqual(-0.08);
     expect(Math.min(...log)).toBeLessThanOrEqual(-0.02);
-    expect(Math.abs(log[Math.round(2.0 * 60) - 1])).toBeLessThan(0.017);
+    expect(Math.abs(log[Math.round(2.5 * 60) - 1])).toBeLessThan(0.017);
   });
 
   it('flies the same curve at 30 and 60 fps', () => {
@@ -34,15 +34,28 @@ describe('stepPitchSpring', () => {
   });
 
   it('survives a 0.1 s hitch and NaN input', () => {
-    const s = run({ pitch: 0, vel: 0 }, 1.2, 1, 0.1);
+    const s = run({ pitch: 0, vel: 0 }, 1.2, 1.5, 0.1);
     expect(Number.isFinite(s.pitch) && Math.abs(s.pitch - 1.2) < 0.05).toBe(true);
     stepPitchSpring(s, Number.NaN, 1 / 60);
     expect(Number.isFinite(s.pitch) && Number.isFinite(s.vel)).toBe(true);
   });
+
+  it('caps pitch angular velocity on climb-to-dive reversal (+0.8 -> -1.2)', () => {
+    const s: PitchSpring = { pitch: 0.8, vel: 0 };
+    let peakRate = 0;
+    let crossZeroT = -1;
+    for (let i = 0; i < 120; i++) {
+      stepPitchSpring(s, -1.2, 1 / 60);
+      peakRate = Math.max(peakRate, Math.abs(s.vel));
+      if (crossZeroT < 0 && s.pitch <= 0) crossZeroT = (i + 1) / 60;
+    }
+    expect(peakRate).toBeLessThanOrEqual(FLIGHT_V2.PITCH_MAX_RATE + 1e-6);
+    expect(crossZeroT).toBeGreaterThanOrEqual(0.5);
+  });
 });
 
 describe('gammaFollow & noseUpAuthority & stepFlight v2', () => {
-  it('path lags the nose ~0.25 s at cruise, slower when slow', () => {
+  it('path lags the nose ~0.36 s at cruise, slower when slow', () => {
     const t63 = (speed: number) => {
       let g = 0;
       let t = 0;
@@ -52,9 +65,9 @@ describe('gammaFollow & noseUpAuthority & stepFlight v2', () => {
       }
       return t;
     };
-    expect(t63(46)).toBeGreaterThan(0.22);
-    expect(t63(46)).toBeLessThan(0.28);
-    expect(t63(23)).toBeGreaterThanOrEqual(0.45);
+    expect(t63(46)).toBeGreaterThan(0.32);
+    expect(t63(46)).toBeLessThan(0.42);
+    expect(t63(23)).toBeGreaterThanOrEqual(0.65);
   });
 
   it('caps the visible angle of attack', () => {

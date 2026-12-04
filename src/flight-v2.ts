@@ -5,17 +5,19 @@
 
 export const FLIGHT_V2 = {
   /** Pitch spring natural frequency when actively commanding nose deflection (rad/s). */
-  PITCH_OMEGA_CMD: 10.5,
+  PITCH_OMEGA_CMD: 5.2,
   /** Pitch spring damping ratio when commanding (near-critical, <= 2% overshoot). */
   PITCH_ZETA_CMD: 0.9,
   /** Pitch spring natural frequency when releasing stick toward level (rad/s, slower linger). */
-  PITCH_OMEGA_REL: 4.2,
+  PITCH_OMEGA_REL: 3.2,
   /** Pitch spring damping ratio when releasing (~10% visible settle overshoot). */
   PITCH_ZETA_REL: 0.6,
+  /** Maximum pitch angular rate (rad/s, ~83 deg/s) to prevent instantaneous nose snaps. */
+  PITCH_MAX_RATE: 1.45,
   /** Fixed substep (s) for spring integration stability up to DT_CLAMP. */
   SPRING_SUBSTEP: 1 / 120,
   /** Base exponential convergence rate (1/s) of flight path gamma toward nose pitch. */
-  GAMMA_RATE: 4,
+  GAMMA_RATE: 2.8,
   /** Lower speed multiplier clamp for gamma follow at low airspeed. */
   GAMMA_SPEED_MIN: 0.35,
   /** Upper speed multiplier clamp for gamma follow at high airspeed. */
@@ -58,12 +60,15 @@ export function stepPitchSpring(
 
   const steps = Math.max(1, Math.ceil(d / FLIGHT_V2.SPRING_SUBSTEP));
   const h = d / steps;
+  const maxRate = FLIGHT_V2.PITCH_MAX_RATE * scale;
 
   for (let i = 0; i < steps; i += 1) {
     const releasing = Math.abs(tgt) < Math.abs(s.pitch);
     const omega = (releasing ? FLIGHT_V2.PITCH_OMEGA_REL : FLIGHT_V2.PITCH_OMEGA_CMD) * scale;
     const zeta = releasing ? FLIGHT_V2.PITCH_ZETA_REL : FLIGHT_V2.PITCH_ZETA_CMD;
     s.vel += (omega * omega * (tgt - s.pitch) - 2 * zeta * omega * s.vel) * h;
+    if (s.vel > maxRate) s.vel = maxRate;
+    else if (s.vel < -maxRate) s.vel = -maxRate;
     s.pitch += s.vel * h;
   }
 

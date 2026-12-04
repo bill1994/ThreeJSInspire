@@ -12,8 +12,8 @@ export const DEADZONE_PX = 4;
 /** Drag distance (CSS px) at which steer reaches full deflection (1.0). */
 export const STEER_RADIUS_PX = 120;
 
-/** Radial expo blend for v2 feel: softens small trims without sacrificing full lock. */
-export const INPUT_EXPO = 0.65;
+/** Radial expo blend for v2 feel: softens small trims without sudden outer-stick spike. */
+export const INPUT_EXPO = 0.4;
 
 export interface InputOptions {
   expo?: number;

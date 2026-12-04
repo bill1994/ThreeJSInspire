@@ -77,8 +77,8 @@ function waterHits(mode: FeelMode): number {
 describe('feel-v2 end-to-end acceptance', () => {
   it('half pull-up: plane rises in frame first, then the camera catches up', () => {
     const r = runScenario('pull');
-    expect(Math.max(...r.scrY.slice(0, 36))).toBeGreaterThanOrEqual(0.08);
-    const steady = r.scrY.slice(60, 90);
+    expect(Math.max(...r.scrY.slice(0, 54))).toBeGreaterThanOrEqual(0.05);
+    const steady = r.scrY.slice(72, 90);
     expect(Math.max(...steady)).toBeLessThanOrEqual(0.02);
     expect(Math.min(...steady)).toBeGreaterThanOrEqual(-0.15);
     expect(Math.max(...r.scrY.map(Math.abs))).toBeLessThanOrEqual(0.35);
