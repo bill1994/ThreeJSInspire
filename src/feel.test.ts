@@ -363,3 +363,33 @@ describe('contrail idle lane (P0-4 Q3-7)', () => {
     feel.dispose();
   });
 });
+
+describe('v2 speed rumble', () => {
+  const tips = { leftTip: { x: -4, y: 7, z: 0 }, rightTip: { x: 4, y: 7, z: 0 } };
+
+  const maxShakeOver1s = (mode: 'v1' | 'v2', speed01: number, shakeScale = 1): number => {
+    const scene = new THREE.Scene();
+    const feel = initFeel(scene, false, mode);
+    feel.setShakeScale(shakeScale);
+    let peak = 0;
+    for (let i = 0; i < 60; i++) {
+      feel.update(1 / 60, { speed01, bank: 0, stall01: 0, skim01: 0, ...tips });
+      peak = Math.max(peak, Math.hypot(feel.shake.x, feel.shake.y, feel.shake.z));
+    }
+    feel.dispose();
+    return peak;
+  };
+
+  it('v2 adds a visible speed rumble at full speed; v1 unchanged', () => {
+    const v2 = maxShakeOver1s('v2', 1);
+    const v1 = maxShakeOver1s('v1', 1);
+    expect(v2).toBeGreaterThan(0.02);
+    expect(v2).toBeLessThan(0.06);
+    expect(v1).toBeLessThan(0.01);
+    expect(maxShakeOver1s('v2', 0)).toBeLessThan(1e-6);
+  });
+
+  it('v2 speed rumble respects the comfort shake scale', () => {
+    expect(maxShakeOver1s('v2', 1, 0.4)).toBeLessThan(maxShakeOver1s('v2', 1) * 0.45);
+  });
+});

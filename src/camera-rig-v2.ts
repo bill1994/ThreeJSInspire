@@ -245,22 +245,19 @@ export function initCameraRigV2(
       Number.isFinite(shake.z) ? shake.z : 0,
     );
 
-    camera.position.set(
-      camPos.x + shakeVec.x,
-      Math.max(CAM_MIN_Y, camPos.y + shakeVec.y),
-      camPos.z + shakeVec.z,
-    );
+    camera.position.copy(camPos);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(aimSmooth);
+    camera.rotateZ(-roll);
+
+    // Camera-local shake (x = right, y = up, z = back) rotated into world space.
+    shakeVec.applyQuaternion(camera.quaternion);
+    camera.position.add(shakeVec);
+    camera.position.y = Math.max(CAM_MIN_Y, camera.position.y);
     if (groundHeight) {
       const floor = groundHeight(camera.position.x, camera.position.z) + 2;
       camera.position.y = Math.max(camera.position.y, floor);
     }
-    camera.up.set(0, 1, 0);
-    camera.lookAt(
-      aimSmooth.x + shakeVec.x * 0.35,
-      aimSmooth.y + shakeVec.y * 0.35,
-      aimSmooth.z + shakeVec.z * 0.35,
-    );
-    camera.rotateZ(-roll);
     camera.updateMatrixWorld();
 
     if (Math.abs(camera.fov - fov) > 0.01) {

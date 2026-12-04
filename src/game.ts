@@ -887,7 +887,7 @@ export async function initGame(opts: {
       feelMode === 'v2'
         ? initCameraRigV2(camera, opts.camTuning, opts.groundHeight)
         : initCameraRig(camera, opts.camTuning, opts.groundHeight);
-    feel = initFeel(scene,opts.motionRefined);
+    feel = initFeel(scene, opts.motionRefined, feelMode);
     feel.setShakeScale(comfortShake);
     streaks = initStreaks(scene,opts.motionRefined);
     if (opts.mistSeed !== undefined) {

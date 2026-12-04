@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { LAYER } from './render-layers';
 import type { Vec3 } from './camera-rig';
+import type { FeelMode } from './feel-mode';
 import { STALL } from './stall';
 import { WAKE_FOAM } from './palettes';
 import { cloudTraumaTarget } from './director';
@@ -24,6 +25,9 @@ export const SHAKE_MAX = 0.85;
 
 /** Idle airframe rumble at full speed, added to trauma before sampling. */
 export const SPEED_RUMBLE = 0.07;
+
+/** Linear speed-rumble amplitude in v2 feel (m, applied before `shakeScale` without squaring). */
+export const SPEED_RUMBLE_V2 = 0.035;
 
 /** Bank (rad) past which contrails pour off the wingtips. */
 export const CONTRAIL_BANK = 0.42;
@@ -465,7 +469,7 @@ function rebuildRibbon(
   geo.setDrawRange(0, (n - 1) * 6);
 }
 
-export function initFeel(scene: THREE.Scene, refined=false): FeelHandle {
+export function initFeel(scene: THREE.Scene, refined=false, mode: FeelMode = 'v1'): FeelHandle {
   const left = makeRibbon(scene, 'porco_contrail_l', new THREE.Vector3(-1, 0, 0));
   const right = makeRibbon(scene, 'porco_contrail_r', new THREE.Vector3(1, 0, 0));
   const wake = makeRibbon(scene, 'porco_skim_wake', new THREE.Vector3(0, 1, 0), FOAM_TINT);
@@ -720,6 +724,11 @@ export function initFeel(scene: THREE.Scene, refined=false): FeelHandle {
       const bank = Number.isFinite(ctx.bank) ? ctx.bank : 0;
       // Idle airframe rumble grows with speed, so fast flight still feels alive at 0 trauma.
       shakeSample(trauma + speed01 * SPEED_RUMBLE, clock, shake);
+      if (mode === 'v2' && speed01 > 0) {
+        const rumbleAmp = SPEED_RUMBLE_V2 * speed01 * speed01;
+        shake.y += rumbleAmp * Math.sin(clock * TAU * 9);
+        shake.x += 0.7 * rumbleAmp * Math.sin(clock * TAU * 13 + 1.1);
+      }
       // Stall buffet: one dedicated sine on top of the trauma shake, so a wing drop
       // trembles even while trauma itself is quiet. Amplitude is BUFFET01 at full stall.
       const stall = Number.isFinite(ctx.stall01 ?? NaN) ? Math.min(Math.max(ctx.stall01 as number, 0), 1) : 0;

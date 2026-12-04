@@ -243,3 +243,34 @@ describe('camera-rig-v2 turn look-ahead', () => {
     expect(wrapProbe().every(Number.isFinite)).toBe(true);
   });
 });
+
+function shakeScreenDelta(yaw: number, shake: { x: number; y: number; z: number }) {
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  const pose: FlightPose = {
+    pos: { x: 0, y: 80, z: 0 },
+    forward: { x: fx, y: 0, z: fz },
+    bank: 0,
+    speed01: 0.27,
+  };
+  const runOne = (s: { x: number; y: number; z: number }) => {
+    const cam = makeCamera();
+    const rig = initCameraRigV2(cam);
+    rig.reset(pose);
+    rig.update(1 / 60, pose, s);
+    return projectPlane(cam, pose.pos);
+  };
+  const a = runOne(zeroShake);
+  const b = runOne(shake);
+  return { x: b.x - a.x, y: b.y - a.y };
+}
+
+describe('camera-rig-v2 camera-local shake', () => {
+  it('applies shake in camera-local axes, independent of heading', () => {
+    for (const yaw of [0, Math.PI / 2, 2.4]) {
+      const d = shakeScreenDelta(yaw, { x: 0.5, y: 0, z: 0 });
+      expect(Math.abs(d.x)).toBeGreaterThan(0.005);
+      expect(Math.abs(d.y)).toBeLessThan(Math.abs(d.x) * 0.2);
+    }
+  });
+});
