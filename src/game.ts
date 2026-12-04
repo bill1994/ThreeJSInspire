@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { FloatContact, surfaceEffect, type FloatPair } from './surface-interaction';
 import { initPlane } from './plane';
 import {airframeLight} from './archipelago-light';
-import { initInput, INPUT_EXPO, STEER_RADIUS_PX, STEER_RADIUS_Y_V2_PX, DEADZONE_V2_PX } from './input';
+import { initInput, INPUT_EXPO, STEER_RADIUS_PX, STEER_RADIUS_V2_PX, DEADZONE_V2_PX } from './input';
 import { initCameraRig, smoothCamera, CAM_FOV_KICK, type CameraTuning, type FlightPose, type Vec3 } from './camera-rig';
 import { initCameraRigV2 } from './camera-rig-v2';
 import { initFeel, seaRumble01, CONTRAIL_BANK, CONTRAIL_SPEED, SPRAY_BACK } from './feel';
@@ -471,7 +471,8 @@ function stepCruise(state: FlightState, d: number, sx: number, sy: number, mode:
     if (Math.abs(sy) < 0.3) pitchTarget = Math.max(pitchTarget, SKIM.PITCH_TRIM_FLOOR);
   }
   const recenterBoost = inFloor ? 2 : inCushion ? 1.5 : 1;
-  state.bank += (bankTarget - state.bank) * attack(d, FLIGHT.BANK_ATTACK * recenterBoost);
+  const bankAttack = (mode === 'v2' ? FLIGHT.BANK_ATTACK * 0.78 : FLIGHT.BANK_ATTACK) * recenterBoost;
+  state.bank += (bankTarget - state.bank) * attack(d, bankAttack);
   // Ceiling cushion (P0-1): inside CEILING_CUSHION while actually climbing, the
   // pitch increment runs at 0.4x, so ALT_MAX arrives as a slide, never a wall hit.
   // (vy is the hover/fall extra and stays 0 in cruise — the climb rate is read
@@ -882,12 +883,12 @@ export async function initGame(opts: {
     plane = await initPlane(scene);
     input = initInput(
       canvas,
-      STEER_RADIUS_PX,
+      feelMode === 'v2' ? STEER_RADIUS_V2_PX : STEER_RADIUS_PX,
       feelMode === 'v2'
         ? {
             onTap: opts.onTap,
             expo: INPUT_EXPO,
-            radiusYPx: STEER_RADIUS_Y_V2_PX,
+            radiusYPx: STEER_RADIUS_V2_PX,
             deadzonePx: DEADZONE_V2_PX,
             followAnchor: true,
           }

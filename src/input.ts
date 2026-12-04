@@ -10,16 +10,19 @@
 export const DEADZONE_PX = 4;
 
 /** Central level-flight cushion dead zone (CSS px) for v2 feel. */
-export const DEADZONE_V2_PX = 16;
+export const DEADZONE_V2_PX = 10;
 
 /** Drag distance (CSS px) at which horizontal steer reaches full deflection (1.0). */
 export const STEER_RADIUS_PX = 120;
 
-/** Vertical drag distance (CSS px) at which pitch reaches full deflection in v2 (fits 9:16). */
-export const STEER_RADIUS_Y_V2_PX = 220;
+/** Symmetric full-deflection drag radius (CSS px) for horizontal & vertical steer in v2. */
+export const STEER_RADIUS_V2_PX = 150;
+
+/** Vertical drag distance (CSS px) at which pitch reaches full deflection in v2. */
+export const STEER_RADIUS_Y_V2_PX = STEER_RADIUS_V2_PX;
 
 /** Radial expo blend for v2 feel: softens small trims without sudden outer-stick spike. */
-export const INPUT_EXPO = 0.4;
+export const INPUT_EXPO = 0.3;
 
 export interface InputOptions {
   expo?: number;
