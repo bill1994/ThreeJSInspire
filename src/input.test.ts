@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { deadzone, expoCurve } from './input';
+import {
+  DEADZONE_V2_PX,
+  INPUT_EXPO,
+  STEER_RADIUS_PX,
+  STEER_RADIUS_Y_V2_PX,
+  applySteer,
+  deadzone,
+  expoCurve,
+  pullFloatingAnchor,
+} from './input';
 
 describe('deadzone', () => {
   it('reads pointer jitter inside the 4px dead zone as exact zero', () => {
@@ -63,5 +72,54 @@ describe('expoCurve', () => {
   it('k = 0 is the identity and NaN reads as 0', () => {
     expect(expoCurve(0.37, 0)).toBeCloseTo(0.37, 9);
     expect(expoCurve(Number.NaN)).toBe(0);
+  });
+});
+
+describe('applySteer & pullFloatingAnchor (v2 drag geometry)', () => {
+  it('lengthens vertical full-deflection radius and widens the level-flight deadzone', () => {
+    const out = { x: 0, y: 0 };
+    applySteer(0, -16, STEER_RADIUS_PX, STEER_RADIUS_Y_V2_PX, DEADZONE_V2_PX, INPUT_EXPO, out);
+    expect(out).toEqual({ x: 0, y: 0 });
+
+    // Horizontal reaches full deflection at 120 px, while vertical is still partial there.
+    applySteer(120, 0, STEER_RADIUS_PX, STEER_RADIUS_Y_V2_PX, DEADZONE_V2_PX, INPUT_EXPO, out);
+    expect(out.x).toBeCloseTo(1, 9);
+    applySteer(0, -120, STEER_RADIUS_PX, STEER_RADIUS_Y_V2_PX, DEADZONE_V2_PX, INPUT_EXPO, out);
+    expect(out.y).toBeGreaterThan(-0.5);
+    expect(out.y).toBeLessThan(0);
+
+    applySteer(0, -220, STEER_RADIUS_PX, STEER_RADIUS_Y_V2_PX, DEADZONE_V2_PX, INPUT_EXPO, out);
+    expect(out.y).toBeCloseTo(-1, 9);
+  });
+
+  it('floating anchor tracks overswipe so reversing down levels smoothly before diving', () => {
+    const anchor = { x: 200, y: 500 };
+    const out = { x: 0, y: 0 };
+    // Swipe up 400 px past the rim -> anchor pulls up to clientY + 220 (= 320).
+    let clientY = 100;
+    pullFloatingAnchor(anchor, 200, clientY, STEER_RADIUS_PX, STEER_RADIUS_Y_V2_PX);
+    expect(anchor.y).toBeCloseTo(clientY + STEER_RADIUS_Y_V2_PX, 9);
+
+    // Slide down just 30 px: climb immediately reduces instead of staying stuck on a dead zone.
+    clientY += 30;
+    pullFloatingAnchor(anchor, 200, clientY, STEER_RADIUS_PX, STEER_RADIUS_Y_V2_PX);
+    applySteer(0, clientY - anchor.y, STEER_RADIUS_PX, STEER_RADIUS_Y_V2_PX, DEADZONE_V2_PX, INPUT_EXPO, out);
+    expect(out.y).toBeGreaterThan(-0.9);
+    expect(out.y).toBeLessThan(0);
+
+    // Sliding down ~220 px lands in the level-flight deadzone cushion without instantly diving.
+    clientY = 100 + 220;
+    pullFloatingAnchor(anchor, 200, clientY, STEER_RADIUS_PX, STEER_RADIUS_Y_V2_PX);
+    applySteer(0, clientY - anchor.y, STEER_RADIUS_PX, STEER_RADIUS_Y_V2_PX, DEADZONE_V2_PX, INPUT_EXPO, out);
+    expect(out.y).toBe(0);
+  });
+
+  it('handles non-finite coordinates without producing NaN', () => {
+    const anchor = { x: 100, y: 100 };
+    const out = { x: 0, y: 0 };
+    pullFloatingAnchor(anchor, Number.NaN, Number.POSITIVE_INFINITY, STEER_RADIUS_PX, STEER_RADIUS_Y_V2_PX);
+    applySteer(Number.NaN, Number.NaN, STEER_RADIUS_PX, STEER_RADIUS_Y_V2_PX, DEADZONE_V2_PX, INPUT_EXPO, out);
+    expect(Number.isFinite(anchor.x) && Number.isFinite(anchor.y)).toBe(true);
+    expect(out).toEqual({ x: 0, y: 0 });
   });
 });

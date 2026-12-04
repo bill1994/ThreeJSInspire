@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { FloatContact, surfaceEffect, type FloatPair } from './surface-interaction';
 import { initPlane } from './plane';
 import {airframeLight} from './archipelago-light';
-import { initInput, INPUT_EXPO, STEER_RADIUS_PX } from './input';
+import { initInput, INPUT_EXPO, STEER_RADIUS_PX, STEER_RADIUS_Y_V2_PX, DEADZONE_V2_PX } from './input';
 import { initCameraRig, smoothCamera, CAM_FOV_KICK, type CameraTuning, type FlightPose, type Vec3 } from './camera-rig';
 import { initCameraRigV2 } from './camera-rig-v2';
 import { initFeel, seaRumble01, CONTRAIL_BANK, CONTRAIL_SPEED, SPRAY_BACK } from './feel';
@@ -880,10 +880,19 @@ export async function initGame(opts: {
 
   try {
     plane = await initPlane(scene);
-    input = initInput(canvas, STEER_RADIUS_PX, {
-      onTap: opts.onTap,
-      expo: feelMode === 'v2' ? INPUT_EXPO : 0,
-    });
+    input = initInput(
+      canvas,
+      STEER_RADIUS_PX,
+      feelMode === 'v2'
+        ? {
+            onTap: opts.onTap,
+            expo: INPUT_EXPO,
+            radiusYPx: STEER_RADIUS_Y_V2_PX,
+            deadzonePx: DEADZONE_V2_PX,
+            followAnchor: true,
+          }
+        : { onTap: opts.onTap, expo: 0 },
+    );
     rig =
       feelMode === 'v2'
         ? initCameraRigV2(camera, opts.camTuning, opts.groundHeight)
