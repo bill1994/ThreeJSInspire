@@ -89,3 +89,47 @@ describe('gammaFollow & noseUpAuthority & stepFlight v2', () => {
     expect(s.gamma).toBe(s.pitch);
   });
 });
+
+describe('v2 stall & pushover airspeed ramps', () => {
+  it('v2 pinned stick: no single-frame airspeed jump, still reaches the apex', () => {
+    const s = createFlightState(120);
+    let prev = s.speed;
+    let maxJump = 0;
+    let sawHover = false;
+    for (let i = 0; i < 60 * 8; i++) {
+      stepFlight(s, 1 / 60, { x: 0, y: -1 }, undefined, 'v2');
+      maxJump = Math.max(maxJump, Math.abs(s.speed - prev));
+      prev = s.speed;
+      if (s.phase === 'hover') sawHover = true;
+    }
+    expect(sawHover).toBe(true);
+    expect(maxJump).toBeLessThanOrEqual(6);
+  });
+
+  it('v2 pushover does not climb back up after the hang (v1: +3 m)', () => {
+    const s = createFlightState(120);
+    for (let i = 0; i < 60 * 15 && s.phase !== 'pushover'; i++) {
+      stepFlight(s, 1 / 60, { x: 0, y: -1 }, undefined, 'v2');
+    }
+    expect(s.phase).toBe('pushover');
+    const y0 = s.pos.y;
+    let maxY = y0;
+    for (let i = 0; i < 60 * 5 && s.phase === 'pushover'; i++) {
+      stepFlight(s, 1 / 60, { x: 0, y: 0 }, undefined, 'v2');
+      maxY = Math.max(maxY, s.pos.y);
+    }
+    expect(maxY - y0).toBeLessThanOrEqual(1.0);
+  });
+
+  it('v2 re-climb after recovery is speed-gated (v1: ~60 deg at 16 m/s)', () => {
+    const s = createFlightState(120);
+    let cruiseAgain = false;
+    let worst = 0;
+    for (let i = 0; i < 60 * 10; i++) {
+      stepFlight(s, 1 / 60, { x: 0, y: -1 }, undefined, 'v2');
+      if (s.hadPushover && s.phase === 'cruise') cruiseAgain = true;
+      if (cruiseAgain && s.phase === 'cruise' && s.speed < 30) worst = Math.max(worst, s.pitch);
+    }
+    expect(worst).toBeLessThanOrEqual(0.5);
+  });
+});

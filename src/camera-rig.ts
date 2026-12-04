@@ -48,7 +48,7 @@ export const CAM_PITCH_FOLLOW = 0.42;
 export const CAM_PITCH_UP_MAX = 18 * Math.PI / 180;
 export const CAM_PITCH_DOWN_MAX = 22 * Math.PI / 180;
 export const CAM_PITCH_LAMBDA = 4.5;
-const CAM_AIM_HEIGHT = 0.9;
+export const CAM_AIM_HEIGHT = 0.9;
 
 /** Extra vertical FOV at top speed. */
 export const CAM_FOV_KICK = 9;
@@ -125,6 +125,8 @@ export interface FlightPose {
   bank: number;
   /** 0..1 speed normalisation. */
   speed01: number;
+  /** True while the aircraft is hanging at the zoom-climb apex (consumed by v2 rig). */
+  hover?: boolean;
 }
 
 /**
@@ -173,6 +175,24 @@ export interface CameraRigHandle {
   dispose(): void;
 }
 
+/**
+ * Raise a desired chase camera endpoint enough to clear each sample along the boom.
+ * Mutates `desired.y` in place (no allocation).
+ */
+export function liftBoomForGround(
+  px: number,
+  py: number,
+  pz: number,
+  desired: Vec3,
+  groundHeight: (x: number, z: number) => number,
+): void {
+  for (let i = 1; i <= 8; i++) {
+    const t = i / 8;
+    const floor = groundHeight(px + (desired.x - px) * t, pz + (desired.z - pz) * t) + 3;
+    if (floor > py + (desired.y - py) * t) desired.y = py + (floor - py) / t;
+  }
+}
+
 export function initCameraRig(camera: THREE.PerspectiveCamera, tuning?: Partial<CameraTuning>, groundHeight?: (x:number,z:number)=>number): CameraRigHandle {
   const baseFov = camera.fov;
   let tuningNow = clampTuning(tuning ?? {});
@@ -214,12 +234,7 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, tuning?: Partial<
       focus.z - fz * back);
     if (desired.y < CAM_MIN_Y) desired.y = CAM_MIN_Y;
     if (groundHeight) {
-      // Raise the chase endpoint enough to clear each sample along the boom.
-      for (let i=1;i<=8;i++) {
-        const t=i/8;
-        const floor=groundHeight(pose.pos.x+(desired.x-pose.pos.x)*t,pose.pos.z+(desired.z-pose.pos.z)*t)+3;
-        if (floor>py+(desired.y-py)*t) desired.y=py+(floor-py)/t;
-      }
+      liftBoomForGround(pose.pos.x, py, pose.pos.z, desired, groundHeight);
     }
     aim.set(focus.x + fx * lead * cp, py + CAM_AIM_HEIGHT + lead * sp, focus.z + fz * lead * cp);
   };

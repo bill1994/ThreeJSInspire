@@ -15,6 +15,7 @@ import { initPlane } from './plane';
 import {airframeLight} from './archipelago-light';
 import { initInput, INPUT_EXPO, STEER_RADIUS_PX } from './input';
 import { initCameraRig, smoothCamera, CAM_FOV_KICK, type CameraTuning, type FlightPose, type Vec3 } from './camera-rig';
+import { initCameraRigV2 } from './camera-rig-v2';
 import { initFeel, seaRumble01, CONTRAIL_BANK, CONTRAIL_SPEED, SPRAY_BACK } from './feel';
 import { initStreaks } from './wind-streaks';
 import {DAYLIGHT,daylightWeight} from './daylight';
@@ -393,7 +394,7 @@ export function stepFlight(
   // Sampled before the move: the skim floor uses the altitude the plane is already at.
   state.skim = skim01(finite(state.pos.y, FLIGHT.START_Y), state.pitch);
 
-  if (state.phase === 'hover' && sy > 0.25) enterPushover(state);
+  if (state.phase === 'hover' && sy > 0.25) enterPushover(state, mode);
   if (state.phase === 'hover') stepHover(state, d, mode);
   else if (state.phase === 'pushover') stepPushover(state, d, sx, sy, mode);
   else if (state.phase === 'fall') stepFall(state, d, sy, mode);
@@ -451,7 +452,10 @@ function stepCruise(state: FlightState, d: number, sx: number, sy: number, mode:
   const inFloor = state.pos.y < SKIM.SEA_RUMBLE_Y;
   let stickPitch = -FLIGHT.MAX_PITCH * sy;
   if (mode === 'v2' && stickPitch > 0) {
-    stickPitch *= noseUpAuthority(state.speed, FLIGHT.STALL_SPEED, FLIGHT.CRUISE_SPEED);
+    const authPitch = stickPitch * noseUpAuthority(state.speed, FLIGHT.STALL_SPEED, FLIGHT.CRUISE_SPEED);
+    // Low airspeed limits how much higher you can pull the nose, without commanding
+    // the elevator to push an already-high zoom-climb nose down (STALL.NOSE_DROP owns that).
+    stickPitch = Math.min(stickPitch, Math.max(state.pitch, authPitch));
   }
   const pathPitch = mode === 'v2' ? state.gamma : state.pitch;
   const clearance = Math.max(0, state.pos.y - SKIM.DECK_Y);
@@ -535,9 +539,9 @@ function stepCruise(state: FlightState, d: number, sx: number, sy: number, mode:
       state.gamma = state.pitch;
       state.pitchVel = 0;
     }
-    if (!state.hadPushover || state.stickLoose) enterHover(state);
+    if (!state.hadPushover || state.stickLoose) enterHover(state, mode);
     else if (inCeilingBand(state)) enterFall(state);
-    else enterPushover(state);
+    else enterPushover(state, mode);
     return state;
   }
 
@@ -566,9 +570,9 @@ function inCeilingBand(state: FlightState): boolean {
   return state.pos.y > FLIGHT.ALT_MAX - FLIGHT.CEILING_CUSHION;
 }
 
-function enterHover(state: FlightState): void {
+function enterHover(state: FlightState, mode: FeelMode = 'v1'): void {
   state.phase = 'hover';
-  state.speed = 0;
+  if (mode === 'v1') state.speed = 0;
   state.vy = 0;
   state.hoverT = FLIGHT.HOVER_HOLD;
   state.freeze = FLIGHT.HOVER_FREEZE;
@@ -579,14 +583,19 @@ function enterHover(state: FlightState): void {
 
 /** Hang at the apex: attitude and position hold, the stick is dead, then the arc. */
 function stepHover(state: FlightState, d: number, mode: FeelMode = 'v1'): FlightState {
-  state.speed = 0;
+  if (mode === 'v2') {
+    state.speed = Math.max(0, finite(state.speed, 0) - (FLIGHT.STALL_SPEED / FLIGHT_V2.HOVER_BLEED_T) * d);
+    if (state.speed > 0) integrate(state, d, mode);
+  } else {
+    state.speed = 0;
+  }
   state.vy = 0;
   state.stall = 1;
   state.hoverT = Math.max(0, finite(state.hoverT, 0) - d);
   if (state.hoverT <= 0) {
     // A-1: 顶棚处的挂顶落地成真下坠（而不是温柔改出），见 `inCeilingBand`。
     if (inCeilingBand(state)) enterFall(state);
-    else enterPushover(state);
+    else enterPushover(state, mode);
   }
   if (mode === 'v2') {
     state.gamma = state.pitch;
@@ -600,9 +609,13 @@ function stepHover(state: FlightState, d: number, mode: FeelMode = 'v1'): Flight
  * snapped in at entry. Push-down is honoured as it ramps in, pull-up is not —
  * a pinned back-stick spends extensions instead of falling out of the sky.
  */
-function enterPushover(state: FlightState): void {
+function enterPushover(state: FlightState, mode: FeelMode = 'v1'): void {
   state.phase = 'pushover';
-  state.speed = FLIGHT.RECOVERY_SPEED;
+  if (mode === 'v2') {
+    state.recoverRamp = FLIGHT_V2.RECOVER_RAMP_T;
+  } else {
+    state.speed = FLIGHT.RECOVERY_SPEED;
+  }
   state.vy = -5;
   state.pushoverT = FLIGHT.PUSHOVER_T;
   state.pushoverExt = FLIGHT.PUSHOVER_EXTENSIONS;
@@ -626,6 +639,16 @@ function stepPushover(state: FlightState, d: number, sx: number, sy: number, mod
 
   // The entry sink washes out across the arc; the wing carries the rest.
   state.vy += (0 - state.vy) * attack(d, 2.0);
+
+  if (mode === 'v2' && state.recoverRamp > 0) {
+    state.recoverRamp = Math.max(0, state.recoverRamp - d);
+    if (state.speed < FLIGHT.RECOVERY_SPEED) {
+      state.speed = Math.min(
+        FLIGHT.RECOVERY_SPEED,
+        state.speed + (FLIGHT.RECOVERY_SPEED / FLIGHT_V2.RECOVER_RAMP_T) * d,
+      );
+    }
+  }
 
   // Same energy balance as cruise: thrust, quadratic drag, gravity along the
   // nose. The snap put 18 m/s in; level flight keeps building from there.
@@ -688,7 +711,7 @@ function stepFall(state: FlightState, d: number, sy: number, mode: FeelMode = 'v
   // The fuse (P0-1): no single fall segment outlives FALL_HARD_CAP — the
   // pushover interrupts and arcs out, the ground never gets a vote.
   if (state.fallT > FLIGHT.FALL_HARD_CAP) {
-    enterPushover(state);
+    enterPushover(state, mode);
     integrate(state, d, mode);
     if (mode === 'v2') {
       state.gamma = state.pitch;
@@ -860,7 +883,10 @@ export async function initGame(opts: {
       onTap: opts.onTap,
       expo: feelMode === 'v2' ? INPUT_EXPO : 0,
     });
-    rig = initCameraRig(camera, opts.camTuning, opts.groundHeight);
+    rig =
+      feelMode === 'v2'
+        ? initCameraRigV2(camera, opts.camTuning, opts.groundHeight)
+        : initCameraRig(camera, opts.camTuning, opts.groundHeight);
     feel = initFeel(scene,opts.motionRefined);
     feel.setShakeScale(comfortShake);
     streaks = initStreaks(scene,opts.motionRefined);
@@ -1119,9 +1145,10 @@ export async function initGame(opts: {
 
       // 5. camera last: it must follow the finished pose, not a stale one
       pose.pos = state.pos;
-      flightForward(state.yaw, state.pitch, pose.forward);
+      flightForward(state.yaw, feelMode === 'v2' ? state.gamma : state.pitch, pose.forward);
       pose.bank = state.bank;
       pose.speed01 = speed01;
+      pose.hover = feelMode === 'v2' ? state.phase === 'hover' : undefined;
       rig.update(d, pose, feel.shake);
 
       // 5.1 wind streaks (P0-4): camera-locked, so they read the camera AFTER
