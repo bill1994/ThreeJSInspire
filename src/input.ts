@@ -12,6 +12,14 @@ export const DEADZONE_PX = 4;
 /** Drag distance (CSS px) at which steer reaches full deflection (1.0). */
 export const STEER_RADIUS_PX = 120;
 
+/** Radial expo blend for v2 feel: softens small trims without sacrificing full lock. */
+export const INPUT_EXPO = 0.65;
+
+export interface InputOptions {
+  expo?: number;
+  onTap?: (clientX: number, clientY: number) => void;
+}
+
 /** Steer axis, values in [-1, 1]. Mutated in place — never re-allocated per frame. */
 export interface Steer {
   x: number;
@@ -39,18 +47,30 @@ export function deadzone(px: number): number {
 }
 
 /**
+ * Odd cubic expo curve for fine stick trims near centre:
+ * `sign(v) * |v| * ((1 - k) + k * v^2)`. `k = 0` is linear; non-finite reads as 0.
+ */
+export function expoCurve(v: number, k: number = INPUT_EXPO): number {
+  if (!Number.isFinite(v) || v === 0) return 0;
+  const kk = Number.isFinite(k) ? k : 0;
+  const a = Math.abs(v);
+  return Math.sign(v) * a * ((1 - kk) + kk * a * a);
+}
+
+/**
  * Radial 2D dead zone: apply the dead zone to the drag *magnitude* and keep the
  * direction, so diagonals are not clipped into the axes (a per-axis dead zone
  * would carve a square hole and snap input to the axes).
  */
-function applyRadial(sx: number, sy: number, span: number, out: Steer): void {
+function applyRadial(sx: number, sy: number, span: number, expo: number, out: Steer): void {
   const mag = Math.hypot(sx, sy);
   if (!Number.isFinite(mag) || mag <= DEADZONE_PX) {
     out.x = 0;
     out.y = 0;
     return;
   }
-  const drive = Math.min((mag - DEADZONE_PX) / (span <= 0 ? 1 : span), 1);
+  const rawDrive = Math.min((mag - DEADZONE_PX) / (span <= 0 ? 1 : span), 1);
+  const drive = expo !== 0 ? expoCurve(rawDrive, expo) : rawDrive;
   const inv = drive / mag;
   out.x = sx * inv;
   out.y = sy * inv;
@@ -66,8 +86,14 @@ function applyRadial(sx: number, sy: number, span: number, out: Steer): void {
 export function initInput(
   canvas: HTMLCanvasElement,
   radiusPx: number = STEER_RADIUS_PX,
-  onTap?: (clientX: number, clientY: number) => void,
+  onTapOrOpts?: ((clientX: number, clientY: number) => void) | InputOptions,
+  opts?: { expo?: number },
 ): InputHandle {
+  const onTap = typeof onTapOrOpts === 'function' ? onTapOrOpts : onTapOrOpts?.onTap;
+  const expo =
+    typeof onTapOrOpts === 'object' && onTapOrOpts !== null
+      ? (onTapOrOpts.expo ?? 0)
+      : (opts?.expo ?? 0);
   const steer: Steer = { x: 0, y: 0 };
   const span = radiusPx - DEADZONE_PX;
 
@@ -97,7 +123,7 @@ export function initInput(
     const dx = e.clientX - anchorX;
     const dy = e.clientY - anchorY;
     maxTravel = Math.max(maxTravel, Math.hypot(dx, dy));
-    applyRadial(dx, dy, span, steer);
+    applyRadial(dx, dy, span, expo, steer);
     if (e.cancelable) e.preventDefault();
   };
 

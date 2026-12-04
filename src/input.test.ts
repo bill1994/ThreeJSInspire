@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { deadzone } from './input';
+import { deadzone, expoCurve } from './input';
 
 describe('deadzone', () => {
   it('reads pointer jitter inside the 4px dead zone as exact zero', () => {
@@ -38,5 +38,30 @@ describe('deadzone', () => {
     expect(deadzone(Number.NaN)).toBe(0);
     expect(deadzone(Number.POSITIVE_INFINITY)).toBe(0);
     expect(deadzone(Number.NEGATIVE_INFINITY)).toBe(0);
+  });
+});
+
+describe('expoCurve', () => {
+  it('pins the ends and the centre', () => {
+    expect(expoCurve(0)).toBe(0);
+    expect(expoCurve(1)).toBeCloseTo(1, 9);
+    expect(expoCurve(-1)).toBeCloseTo(-1, 9);
+  });
+
+  it('softens the middle for fine altitude trims', () => {
+    expect(expoCurve(0.5)).toBeCloseTo(0.5 * (0.35 + 0.65 * 0.25), 9);
+    expect(expoCurve(0.1)).toBeLessThan(0.04);
+  });
+
+  it('is odd and monotonic', () => {
+    for (let v = -1; v < 1; v += 0.05) {
+      expect(expoCurve(-v)).toBeCloseTo(-expoCurve(v), 9);
+      expect(expoCurve(v + 0.05)).toBeGreaterThan(expoCurve(v));
+    }
+  });
+
+  it('k = 0 is the identity and NaN reads as 0', () => {
+    expect(expoCurve(0.37, 0)).toBeCloseTo(0.37, 9);
+    expect(expoCurve(Number.NaN)).toBe(0);
   });
 });

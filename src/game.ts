@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { FloatContact, surfaceEffect, type FloatPair } from './surface-interaction';
 import { initPlane } from './plane';
 import {airframeLight} from './archipelago-light';
-import { initInput } from './input';
+import { initInput, INPUT_EXPO, STEER_RADIUS_PX } from './input';
 import { initCameraRig, smoothCamera, CAM_FOV_KICK, type CameraTuning, type FlightPose, type Vec3 } from './camera-rig';
 import { initFeel, seaRumble01, CONTRAIL_BANK, CONTRAIL_SPEED, SPRAY_BACK } from './feel';
 import { initStreaks } from './wind-streaks';
@@ -27,6 +27,7 @@ import { SKIM, skim01, waterHit01 } from './skim';
 import { IN_CLOUD, cloudProximity01, veilTintCss, whiteout01, WHITEOUT_MAX, type CloudBlob } from './in-cloud';
 import type { Comfort } from './comfort';
 import { portraitAspect } from './portrait';
+import type { FeelMode } from './feel-mode';
 
 export { smoothCamera };
 
@@ -731,8 +732,11 @@ export async function initGame(opts: {
   volumeClouds?: boolean;
   /** 每帧上报进云度与相机位：main 用它驱动兜底瓣（world.setInterior）。 */
   onInCloud?: (inCloud01: number, cam: { x: number; y: number; z: number }) => void;
+  /** Flight & camera feel version (`'v2'` default, `'v1'` legacy). */
+  feelMode?: FeelMode;
 }): Promise<GameHandles> {
   const { scene, camera, canvas } = opts;
+  const feelMode: FeelMode = opts.feelMode ?? 'v2';
   // 活太阳归一化一次；白纱着色只需要方向。
   let sunDirUnit: { x: number; y: number; z: number } | null = null;
   if (opts.sunDir) {
@@ -758,7 +762,10 @@ export async function initGame(opts: {
 
   try {
     plane = await initPlane(scene);
-    input = initInput(canvas, undefined, opts.onTap);
+    input = initInput(canvas, STEER_RADIUS_PX, {
+      onTap: opts.onTap,
+      expo: feelMode === 'v2' ? INPUT_EXPO : 0,
+    });
     rig = initCameraRig(camera, opts.camTuning, opts.groundHeight);
     feel = initFeel(scene,opts.motionRefined);
     feel.setShakeScale(comfortShake);

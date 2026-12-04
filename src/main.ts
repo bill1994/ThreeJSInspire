@@ -32,6 +32,7 @@ import { updateAircraftShadow } from './aircraft-shadow';
 import { atmosphere } from './archipelago-light';
 import { coastEffects, configureCoastEffects } from './coastal-atmosphere';
 import { applySceneGrade } from './scene-grade';
+import { parseFeelMode } from './feel-mode';
 import {
   formatColorRepro,
   parseBloomThreshold,
@@ -387,6 +388,7 @@ async function boot(): Promise<void> {
         cloudProximity = v;
         world?.setInterior?.(v, cam);
       },
+      feelMode: parseFeelMode(qaParams.get('feel')),
     });
     // FLT-02：移动端启动即 low——首帧前按 world 档对齐一次 feel 裁剪（world 可能 null，守住）。
     if (world) game.setQuality(world.quality === 'high');
