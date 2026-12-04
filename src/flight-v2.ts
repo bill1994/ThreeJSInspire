@@ -69,3 +69,55 @@ export function stepPitchSpring(
 
   return s;
 }
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function smoothstep01(t: number): number {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
+}
+
+/**
+ * Exponentially converge flight-path angle `gamma` toward nose `pitch`, scaled by
+ * airspeed ratio and capped at `AOA_MAX` so the visible angle of attack stays bounded.
+ */
+export function gammaFollow(
+  gamma: number,
+  pitch: number,
+  speed: number,
+  dt: number,
+  cruiseSpeed: number,
+): number {
+  const p = Number.isFinite(pitch) ? pitch : 0;
+  const g = Number.isFinite(gamma) ? gamma : p;
+  if (!Number.isFinite(dt) || dt <= 0) return clamp(g, p - FLIGHT_V2.AOA_MAX, p + FLIGHT_V2.AOA_MAX);
+
+  const d = dt > MAX_SPRING_DT ? MAX_SPRING_DT : dt;
+  const spd = Number.isFinite(speed) ? speed : cruiseSpeed;
+  const ref = Number.isFinite(cruiseSpeed) && cruiseSpeed > 0 ? cruiseSpeed : 1;
+  const speedMul = clamp(spd / ref, FLIGHT_V2.GAMMA_SPEED_MIN, FLIGHT_V2.GAMMA_SPEED_MAX);
+  const rate = FLIGHT_V2.GAMMA_RATE * speedMul;
+  const alpha = 1 - Math.exp(-rate * d);
+  const next = g + (p - g) * (alpha > 1 ? 1 : alpha);
+  return clamp(next, p - FLIGHT_V2.AOA_MAX, p + FLIGHT_V2.AOA_MAX);
+}
+
+/**
+ * Smooth nose-up pitch authority multiplier gated by airspeed: full authority at
+ * cruise, dropping smoothly to `NOSE_UP_FLOOR` at and below stall speed.
+ */
+export function noseUpAuthority(
+  speed: number,
+  stallSpeed: number,
+  cruiseSpeed: number,
+): number {
+  if (!Number.isFinite(speed) || !Number.isFinite(stallSpeed) || !Number.isFinite(cruiseSpeed)) {
+    return FLIGHT_V2.NOSE_UP_FLOOR;
+  }
+  const span = cruiseSpeed - stallSpeed;
+  if (span <= 0) return FLIGHT_V2.NOSE_UP_FLOOR;
+  const t = smoothstep01((speed - stallSpeed) / span);
+  return FLIGHT_V2.NOSE_UP_FLOOR + (1 - FLIGHT_V2.NOSE_UP_FLOOR) * t;
+}

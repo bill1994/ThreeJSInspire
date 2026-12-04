@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { stepPitchSpring, type PitchSpring } from './flight-v2';
+import { gammaFollow, noseUpAuthority, stepPitchSpring, type PitchSpring } from './flight-v2';
+import { createFlightState, stepFlight } from './game';
 
 const run = (s: PitchSpring, target: number, secs: number, dt = 1 / 60, log?: number[]) => {
   for (let t = 0; t < secs - 1e-9; t += dt) {
@@ -37,5 +38,54 @@ describe('stepPitchSpring', () => {
     expect(Number.isFinite(s.pitch) && Math.abs(s.pitch - 1.2) < 0.05).toBe(true);
     stepPitchSpring(s, Number.NaN, 1 / 60);
     expect(Number.isFinite(s.pitch) && Number.isFinite(s.vel)).toBe(true);
+  });
+});
+
+describe('gammaFollow & noseUpAuthority & stepFlight v2', () => {
+  it('path lags the nose ~0.25 s at cruise, slower when slow', () => {
+    const t63 = (speed: number) => {
+      let g = 0;
+      let t = 0;
+      while (g < 0.3 * 0.632 && t < 3) {
+        g = gammaFollow(g, 0.3, speed, 1 / 60, 46);
+        t += 1 / 60;
+      }
+      return t;
+    };
+    expect(t63(46)).toBeGreaterThan(0.22);
+    expect(t63(46)).toBeLessThan(0.28);
+    expect(t63(23)).toBeGreaterThanOrEqual(0.45);
+  });
+
+  it('caps the visible angle of attack', () => {
+    expect(Math.abs(1.0 - gammaFollow(0, 1.0, 46, 1 / 60, 46))).toBeLessThanOrEqual(0.35 + 1e-9);
+  });
+
+  it('nose-up authority: full at cruise, floor at stall, monotonic', () => {
+    expect(noseUpAuthority(46, 22, 46)).toBeCloseTo(1, 9);
+    expect(noseUpAuthority(22, 22, 46)).toBeCloseTo(0.35, 9);
+    expect(noseUpAuthority(10, 22, 46)).toBeCloseTo(0.35, 9);
+    expect(noseUpAuthority(30, 22, 46)).toBeLessThan(noseUpAuthority(40, 22, 46));
+    expect(noseUpAuthority(Number.NaN, 22, 46)).toBeCloseTo(0.35, 9);
+  });
+
+  it('v2 half pull-up builds climb with weight (vs v1 13.6 m/s at 0.1 s)', () => {
+    const s = createFlightState(120);
+    let prevY = s.pos.y;
+    const climb: number[] = [];
+    for (let i = 0; i < 60; i++) {
+      stepFlight(s, 1 / 60, { x: 0, y: -0.5 }, undefined, 'v2');
+      climb.push((s.pos.y - prevY) * 60);
+      prevY = s.pos.y;
+    }
+    expect(climb[5]).toBeLessThanOrEqual(8);
+    expect(climb[47]).toBeGreaterThanOrEqual(14);
+    expect(s.pitch - s.gamma).toBeGreaterThanOrEqual(0);
+  });
+
+  it('v1 mode keeps gamma pinned to pitch', () => {
+    const s = createFlightState(120);
+    for (let i = 0; i < 30; i++) stepFlight(s, 1 / 60, { x: 0, y: -0.5 });
+    expect(s.gamma).toBe(s.pitch);
   });
 });

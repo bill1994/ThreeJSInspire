@@ -28,6 +28,7 @@ import { IN_CLOUD, cloudProximity01, veilTintCss, whiteout01, WHITEOUT_MAX, type
 import type { Comfort } from './comfort';
 import { portraitAspect } from './portrait';
 import type { FeelMode } from './feel-mode';
+import { FLIGHT_V2, gammaFollow, noseUpAuthority, stepPitchSpring, type PitchSpring } from './flight-v2';
 
 export { smoothCamera };
 
@@ -213,6 +214,12 @@ export interface FlightState {
   yaw: number;
   /** Radians. + = nose up. */
   pitch: number;
+  /** Radians. Flight-path pitch angle (`=== pitch` in v1; lags nose in v2 cruise). */
+  gamma: number;
+  /** Pitch spring angular velocity (rad/s, used in v2 cruise). */
+  pitchVel: number;
+  /** Remaining seconds of pushover airspeed ramp (v2). */
+  recoverRamp: number;
   /** Radians. + = right wing down. */
   bank: number;
   /** Metres per second along the nose. */
@@ -314,6 +321,9 @@ export function createFlightState(startY: number = FLIGHT.START_Y): FlightState 
     pos: { x: 0, y: clamp(Number.isFinite(startY) ? startY : FLIGHT.START_Y, FLIGHT.ALT_MIN, FLIGHT.ALT_MAX), z: 0 },
     yaw: 0,
     pitch: 0,
+    gamma: 0,
+    pitchVel: 0,
+    recoverRamp: 0,
     bank: 0,
     speed: FLIGHT.CRUISE_SPEED,
     stall: 0,
@@ -334,6 +344,7 @@ export function createFlightState(startY: number = FLIGHT.START_Y): FlightState 
 }
 
 const _fwd: Vec3 = { x: 0, y: 0, z: -1 };
+const _pitchSpring: PitchSpring = { pitch: 0, vel: 0 };
 
 /**
  * Advance the flight model one clamped step, in place.
@@ -346,14 +357,30 @@ const _fwd: Vec3 = { x: 0, y: 0, z: -1 };
  * → `pushover` (gentle arc back to near-level, airspeed snapped in) → back to
  * `cruise`. The legacy `fall` survives only as a mechanism-failure fuse.
  */
-export function stepFlight(state: FlightState, dt: number, input: SteerLike, groundHeight?: (x:number,z:number)=>number): FlightState {
+export function stepFlight(
+  state: FlightState,
+  dt: number,
+  input: SteerLike,
+  groundHeight?: (x:number,z:number)=>number,
+  mode: FeelMode = 'v1',
+): FlightState {
   const d = Number.isFinite(dt) && dt > 0 ? Math.min(dt, FLIGHT.DT_CLAMP) : 0;
-  if (d === 0) return state;
+  if (d === 0) {
+    if (mode === 'v1') {
+      state.gamma = state.pitch;
+      state.pitchVel = 0;
+    }
+    return state;
+  }
 
   // Hit-stop: a real-time pause on the airframe only (never on the game clock), so the
   // apex reads as an impact instead of a slide. Juice must return to rest by itself.
   if (state.freeze > 0) {
     state.freeze = Math.max(0, state.freeze - d);
+    if (mode === 'v1') {
+      state.gamma = state.pitch;
+      state.pitchVel = 0;
+    }
     return state;
   }
 
@@ -367,10 +394,10 @@ export function stepFlight(state: FlightState, dt: number, input: SteerLike, gro
   state.skim = skim01(finite(state.pos.y, FLIGHT.START_Y), state.pitch);
 
   if (state.phase === 'hover' && sy > 0.25) enterPushover(state);
-  if (state.phase === 'hover') stepHover(state, d);
-  else if (state.phase === 'pushover') stepPushover(state, d, sx, sy);
-  else if (state.phase === 'fall') stepFall(state, d, sy);
-  else stepCruise(state, d, sx, sy);
+  if (state.phase === 'hover') stepHover(state, d, mode);
+  else if (state.phase === 'pushover') stepPushover(state, d, sx, sy, mode);
+  else if (state.phase === 'fall') stepFall(state, d, sy, mode);
+  else stepCruise(state, d, sx, sy, mode);
 
   if (groundHeight) {
     const p=state.pos, dx=p.x-startX, dz=p.z-startZ;
@@ -393,14 +420,22 @@ export function stepFlight(state: FlightState, dt: number, input: SteerLike, gro
     if(ground>0) {
       state.skim=0;
       state.waterHit=0;
+      if (mode === 'v1') {
+        state.gamma = state.pitch;
+        state.pitchVel = 0;
+      }
       return state;
     }
   }
   state.skim = skim01(finite(state.pos.y, FLIGHT.START_Y), state.pitch);
+  if (mode === 'v1') {
+    state.gamma = state.pitch;
+    state.pitchVel = 0;
+  }
   return state;
 }
 
-function stepCruise(state: FlightState, d: number, sx: number, sy: number): FlightState {
+function stepCruise(state: FlightState, d: number, sx: number, sy: number, mode: FeelMode = 'v1'): FlightState {
   // Loose-stick witness (P0-1 R2 gate): near-centre stick seen in cruise counts
   // toward allowing the NEXT hover. Pinned flight routes back to the pushover.
   if (Math.abs(sy) < 0.3) state.stickLoose = true;
@@ -414,9 +449,13 @@ function stepCruise(state: FlightState, d: number, sx: number, sy: number): Flig
   // command, doubles the bank recenter, and auto-trims toward +0.05 loose-stick.
   const inCushion = state.pos.y < SKIM.SEA_CUSHION_Y;
   const inFloor = state.pos.y < SKIM.SEA_RUMBLE_Y;
-  const stickPitch = -FLIGHT.MAX_PITCH * sy;
+  let stickPitch = -FLIGHT.MAX_PITCH * sy;
+  if (mode === 'v2' && stickPitch > 0) {
+    stickPitch *= noseUpAuthority(state.speed, FLIGHT.STALL_SPEED, FLIGHT.CRUISE_SPEED);
+  }
+  const pathPitch = mode === 'v2' ? state.gamma : state.pitch;
   const clearance = Math.max(0, state.pos.y - SKIM.DECK_Y);
-  const descent = Math.max(0, -Math.sin(state.pitch) * state.speed - state.vy);
+  const descent = Math.max(0, -Math.sin(pathPitch) * state.speed - state.vy);
   const safePitch = -Math.asin(Math.min(1, Math.max(0.10, clearance / Math.max(1, state.speed * 0.9))));
   let pitchTarget = descent > 0 ? Math.max(stickPitch, safePitch) : stickPitch;
   if (inCushion) pitchTarget = Math.max(pitchTarget, SKIM.PITCH_FLOOR_DEEP);
@@ -431,14 +470,28 @@ function stepCruise(state: FlightState, d: number, sx: number, sy: number): Flig
   // Ceiling cushion (P0-1): inside CEILING_CUSHION while actually climbing, the
   // pitch increment runs at 0.4x, so ALT_MAX arrives as a slide, never a wall hit.
   // (vy is the hover/fall extra and stays 0 in cruise — the climb rate is read
-  // off the nose vector instead.)
-  const climbRate = Math.sin(state.pitch) * state.speed;
+  // off the trajectory vector instead.)
+  const climbRate = Math.sin(pathPitch) * state.speed;
   const cushioned =
     state.pos.y > FLIGHT.ALT_MAX - FLIGHT.CEILING_CUSHION && climbRate > 0.5 && pitchTarget > state.pitch;
-  const pitchAttack = cushioned ? FLIGHT.PITCH_ATTACK * 0.4 : FLIGHT.PITCH_ATTACK;
-  state.pitch += (pitchTarget - state.pitch) * attack(d, pitchAttack);
+  if (mode === 'v2') {
+    _pitchSpring.pitch = state.pitch;
+    _pitchSpring.vel = state.pitchVel;
+    stepPitchSpring(_pitchSpring, pitchTarget, d, cushioned ? 0.6 : 1);
+    state.pitch = _pitchSpring.pitch;
+    state.pitchVel = _pitchSpring.vel;
+  } else {
+    const pitchAttack = cushioned ? FLIGHT.PITCH_ATTACK * 0.4 : FLIGHT.PITCH_ATTACK;
+    state.pitch += (pitchTarget - state.pitch) * attack(d, pitchAttack);
+  }
   state.bank = clamp(state.bank, -FLIGHT.MAX_BANK, FLIGHT.MAX_BANK);
-  state.pitch = clamp(state.pitch, -FLIGHT.MAX_PITCH, FLIGHT.MAX_PITCH);
+  if (state.pitch > FLIGHT.MAX_PITCH) {
+    state.pitch = FLIGHT.MAX_PITCH;
+    if (state.pitchVel > 0) state.pitchVel = 0;
+  } else if (state.pitch < -FLIGHT.MAX_PITCH) {
+    state.pitch = -FLIGHT.MAX_PITCH;
+    if (state.pitchVel < 0) state.pitchVel = 0;
+  }
 
   // yaw: positive bank = right wing down = right turn = yaw decreases
   state.yaw = wrapAngle(state.yaw - FLIGHT.TURN_RATE * Math.sin(state.bank) * d);
@@ -452,7 +505,13 @@ function stepCruise(state: FlightState, d: number, sx: number, sy: number): Flig
   state.stall = stall;
   if (stall > 0) state.pitch = Math.max(0, state.pitch - STALL.NOSE_DROP * stall * d);
 
-  // Energy: thrust, quadratic drag, the component of gravity along the nose, and the
+  if (mode === 'v2') {
+    state.gamma = gammaFollow(state.gamma, state.pitch, state.speed, d, FLIGHT.CRUISE_SPEED);
+  } else {
+    state.gamma = state.pitch;
+  }
+
+  // Energy: thrust, quadratic drag, the component of gravity along the flight path, and the
   // wing's own stall drag. This is what lets a zoom climb genuinely run out of
   // airspeed instead of easing toward a clamped floor.
   const v = Math.max(0, finite(state.speed, FLIGHT.CRUISE_SPEED));
@@ -460,7 +519,10 @@ function stepCruise(state: FlightState, d: number, sx: number, sy: number): Flig
   // height holds together instead of sagging back toward the water.
   const cushionDrag = state.pos.y < SKIM.SEA_CUSHION_Y ? 0.9 : 1;
   const accel =
-    FLIGHT.THRUST - FLIGHT.DRAG_K * v * v * cushionDrag - STALL.G_SINK * Math.sin(state.pitch) - STALL.DRAG * stall;
+    FLIGHT.THRUST -
+    FLIGHT.DRAG_K * v * v * cushionDrag -
+    STALL.G_SINK * Math.sin(mode === 'v2' ? state.gamma : state.pitch) -
+    STALL.DRAG * stall;
   state.speed = clamp(v + accel * d, 0, FLIGHT.MAX_SPEED);
 
   // The apex: out of airspeed with the nose still up. Not tied to ALT_MAX — the energy
@@ -469,6 +531,10 @@ function stepCruise(state: FlightState, d: number, sx: number, sy: number): Flig
   // straight into the pushover — never a chained hang, never a dead cruise (P0-1 R2).
   // A-1: 顶棚带内例外——那里进 fall（真下坠），见 `inCeilingBand` 的注释。
   if (state.speed < FLIGHT.STALL_SPEED && state.pitch > FLIGHT.HOVER_PITCH && state.apexCooldown <= 0) {
+    if (mode === 'v2') {
+      state.gamma = state.pitch;
+      state.pitchVel = 0;
+    }
     if (!state.hadPushover || state.stickLoose) enterHover(state);
     else if (inCeilingBand(state)) enterFall(state);
     else enterPushover(state);
@@ -483,7 +549,7 @@ function stepCruise(state: FlightState, d: number, sx: number, sy: number): Flig
     state.pitch > FLIGHT.HOVER_PITCH &&
     state.speed < FLIGHT.STALL_SPEED + FLIGHT.STALL_WARN_MARGIN;
 
-  integrate(state, d);
+  integrate(state, d, mode);
   return state;
 }
 
@@ -512,7 +578,7 @@ function enterHover(state: FlightState): void {
 }
 
 /** Hang at the apex: attitude and position hold, the stick is dead, then the arc. */
-function stepHover(state: FlightState, d: number): FlightState {
+function stepHover(state: FlightState, d: number, mode: FeelMode = 'v1'): FlightState {
   state.speed = 0;
   state.vy = 0;
   state.stall = 1;
@@ -521,6 +587,10 @@ function stepHover(state: FlightState, d: number): FlightState {
     // A-1: 顶棚处的挂顶落地成真下坠（而不是温柔改出），见 `inCeilingBand`。
     if (inCeilingBand(state)) enterFall(state);
     else enterPushover(state);
+  }
+  if (mode === 'v2') {
+    state.gamma = state.pitch;
+    state.pitchVel = 0;
   }
   return state;
 }
@@ -541,7 +611,7 @@ function enterPushover(state: FlightState): void {
   state.stallWarn = false; // the event landed; the beat is over
 }
 
-function stepPushover(state: FlightState, d: number, sx: number, sy: number): FlightState {
+function stepPushover(state: FlightState, d: number, sx: number, sy: number, mode: FeelMode = 'v1'): FlightState {
   // Authority ramps 0 → 1 across the arc: early the arc owns the nose, late the
   // pilot does — but only push-down. Pull-up stays clamped out (R2).
   const authority = clamp(1 - state.pushoverT / FLIGHT.PUSHOVER_T, 0, 1);
@@ -568,7 +638,11 @@ function stepPushover(state: FlightState, d: number, sx: number, sy: number): Fl
 
   state.pushoverT = finite(state.pushoverT, 0) - d;
   if (state.pushoverT > 0) {
-    integrate(state, d);
+    integrate(state, d, mode);
+    if (mode === 'v2') {
+      state.gamma = state.pitch;
+      state.pitchVel = 0;
+    }
     return state;
   }
 
@@ -577,7 +651,11 @@ function stepPushover(state: FlightState, d: number, sx: number, sy: number): Fl
   if (sy < -0.5 && state.pushoverExt > 0) {
     state.pushoverExt -= 1;
     state.pushoverT = FLIGHT.PUSHOVER_EXTEND;
-    integrate(state, d);
+    integrate(state, d, mode);
+    if (mode === 'v2') {
+      state.gamma = state.pitch;
+      state.pitchVel = 0;
+    }
     return state;
   }
   if (state.speed < FLIGHT.STALL_SPEED * 0.6) {
@@ -589,7 +667,11 @@ function stepPushover(state: FlightState, d: number, sx: number, sy: number): Fl
     state.hadPushover = true;
     state.stickLoose = false;
   }
-  integrate(state, d);
+  integrate(state, d, mode);
+  if (mode === 'v2') {
+    state.gamma = state.pitch;
+    state.pitchVel = 0;
+  }
   return state;
 }
 
@@ -601,13 +683,17 @@ function enterFall(state: FlightState): void {
 }
 
 /** Free fall: the nose drops on its own, the sink accelerates, the dive rebuilds speed. */
-function stepFall(state: FlightState, d: number, sy: number): FlightState {
+function stepFall(state: FlightState, d: number, sy: number, mode: FeelMode = 'v1'): FlightState {
   state.fallT = finite(state.fallT, 0) + d;
   // The fuse (P0-1): no single fall segment outlives FALL_HARD_CAP — the
   // pushover interrupts and arcs out, the ground never gets a vote.
   if (state.fallT > FLIGHT.FALL_HARD_CAP) {
     enterPushover(state);
-    integrate(state, d);
+    integrate(state, d, mode);
+    if (mode === 'v2') {
+      state.gamma = state.pitch;
+      state.pitchVel = 0;
+    }
     return state;
   }
 
@@ -643,7 +729,11 @@ function stepFall(state: FlightState, d: number, sy: number): FlightState {
     state.apexCooldown = FLIGHT.APEX_COOLDOWN;
   }
 
-  integrate(state, d);
+  integrate(state, d, mode);
+  if (mode === 'v2') {
+    state.gamma = state.pitch;
+    state.pitchVel = 0;
+  }
   return state;
 }
 
@@ -655,8 +745,8 @@ function stepFall(state: FlightState, d: number, sy: number): FlightState {
  * the plane settles onto the water; a steep or fast contact is a hit, and even a hit
  * only pulls the nose up gently (no penalty, no respawn).
  */
-function integrate(state: FlightState, d: number): void {
-  flightForward(state.yaw, state.pitch, _fwd);
+function integrate(state: FlightState, d: number, mode: FeelMode = 'v1'): void {
+  flightForward(state.yaw, mode === 'v2' ? state.gamma : state.pitch, _fwd);
   const adv = state.speed * d;
   const sink = -(_fwd.y * state.speed + state.vy);
   state.pos.x = finite(state.pos.x, 0) + _fwd.x * adv;
@@ -676,6 +766,10 @@ function integrate(state: FlightState, d: number): void {
     if (impact > 0) {
       state.waterHit = impact;
       state.pitch = Math.max(state.pitch, FLIGHT.WATER_PULLUP_PITCH);
+      if (mode === 'v2') {
+        state.gamma = Math.max(state.gamma, FLIGHT.WATER_PULLUP_PITCH);
+        state.pitchVel = Math.max(0, state.pitchVel);
+      }
       state.speed = Math.max(state.speed, FLIGHT.STALL_SPEED);
       state.phase = 'cruise';
       state.apexCooldown = FLIGHT.APEX_COOLDOWN;
@@ -927,7 +1021,7 @@ export async function initGame(opts: {
       }
 
       // 1. flight model
-      stepFlight(state, d, input.steer, opts.groundHeight);
+      stepFlight(state, d, input.steer, opts.groundHeight, feelMode);
       if (slowdownRemaining > 0) {
         slowdownRemaining = Math.max(0, slowdownRemaining - d);
         state.speed = Math.min(state.speed, FLIGHT.MIN_SPEED);
@@ -965,7 +1059,7 @@ export async function initGame(opts: {
       // 3.5 director: camera tuning deltas + edge-triggered trauma, ahead of
       // feel.update so a hit lands on this frame's shake instead of the next one.
       const dive01 = clamp(-_fwd.y * 2, 0, 1);
-      const descent = Math.max(0, -Math.sin(state.pitch) * state.speed - state.vy);
+      const descent = Math.max(0, -Math.sin(state.gamma) * state.speed - state.vy);
       const drive = speed01 * smoothstep01(descent / 45) * smoothstep01((state.pos.y - 10) / 24);
       motionDrive += (drive - motionDrive) * attack(d, drive > motionDrive ? 4 : 9);
       plane.setBank(state.bank + feel.bankSway + comfortShake * motionDrive * 0.009 * Math.sin(clock * 31));
@@ -1061,7 +1155,7 @@ export async function initGame(opts: {
       opts.onInCloud?.(cloudProx, { x: camera.position.x, y: camera.position.y, z: camera.position.z });
       // Instantaneous sink, positive downward — the same expression integrate() uses, but read
       // from the state after the move so the spiral gate sees the dive the camera is showing.
-      const sinkNow = -(Math.sin(state.pitch) * state.speed + state.vy);
+      const sinkNow = -(Math.sin(state.gamma) * state.speed + state.vy);
       stepSpiral(spiral, state.bank, sinkNow, d);
 
       // 6. audio + HUD readouts
