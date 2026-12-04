@@ -11,10 +11,10 @@ const run = (s: PitchSpring, target: number, secs: number, dt = 1 / 60, log?: nu
 };
 
 describe('stepPitchSpring', () => {
-  it('commands with weight: 0 -> 0.6 rad reaches 90% within 0.7 s, overshoot <= 2%', () => {
+  it('commands with weight: 0 -> 0.6 rad reaches 90% within 0.5 s, overshoot <= 2%', () => {
     const log: number[] = [];
     run({ pitch: 0, vel: 0 }, 0.6, 1.4, 1 / 60, log);
-    expect(log[Math.round(0.7 * 60) - 1]).toBeGreaterThanOrEqual(0.54);
+    expect(log[Math.round(0.5 * 60) - 1]).toBeGreaterThanOrEqual(0.54);
     expect(Math.max(...log)).toBeLessThanOrEqual(0.612);
   });
 
@@ -50,12 +50,12 @@ describe('stepPitchSpring', () => {
       if (crossZeroT < 0 && s.pitch <= 0) crossZeroT = (i + 1) / 60;
     }
     expect(peakRate).toBeLessThanOrEqual(FLIGHT_V2.PITCH_MAX_RATE + 1e-6);
-    expect(crossZeroT).toBeGreaterThanOrEqual(0.5);
+    expect(crossZeroT).toBeGreaterThanOrEqual(0.33);
   });
 });
 
 describe('gammaFollow & noseUpAuthority & stepFlight v2', () => {
-  it('path lags the nose ~0.36 s at cruise, slower when slow', () => {
+  it('path lags the nose ~0.30 s at cruise, slower when slow', () => {
     const t63 = (speed: number) => {
       let g = 0;
       let t = 0;
@@ -65,9 +65,9 @@ describe('gammaFollow & noseUpAuthority & stepFlight v2', () => {
       }
       return t;
     };
-    expect(t63(46)).toBeGreaterThan(0.32);
-    expect(t63(46)).toBeLessThan(0.42);
-    expect(t63(23)).toBeGreaterThanOrEqual(0.65);
+    expect(t63(46)).toBeGreaterThan(0.26);
+    expect(t63(46)).toBeLessThan(0.34);
+    expect(t63(23)).toBeGreaterThanOrEqual(0.55);
   });
 
   it('caps the visible angle of attack', () => {

@@ -5,19 +5,19 @@
 
 export const FLIGHT_V2 = {
   /** Pitch spring natural frequency when actively commanding nose deflection (rad/s). */
-  PITCH_OMEGA_CMD: 5.2,
+  PITCH_OMEGA_CMD: 7.4,
   /** Pitch spring damping ratio when commanding (near-critical, <= 2% overshoot). */
   PITCH_ZETA_CMD: 0.9,
   /** Pitch spring natural frequency when releasing stick toward level (rad/s, slower linger). */
-  PITCH_OMEGA_REL: 3.2,
+  PITCH_OMEGA_REL: 3.8,
   /** Pitch spring damping ratio when releasing (~10% visible settle overshoot). */
   PITCH_ZETA_REL: 0.6,
-  /** Maximum pitch angular rate (rad/s, ~83 deg/s) to prevent instantaneous nose snaps. */
-  PITCH_MAX_RATE: 1.45,
+  /** Maximum pitch angular rate (rad/s, ~132 deg/s) to balance crispness and inertia. */
+  PITCH_MAX_RATE: 2.3,
   /** Fixed substep (s) for spring integration stability up to DT_CLAMP. */
   SPRING_SUBSTEP: 1 / 120,
   /** Base exponential convergence rate (1/s) of flight path gamma toward nose pitch. */
-  GAMMA_RATE: 2.8,
+  GAMMA_RATE: 3.4,
   /** Lower speed multiplier clamp for gamma follow at low airspeed. */
   GAMMA_SPEED_MIN: 0.35,
   /** Upper speed multiplier clamp for gamma follow at high airspeed. */
