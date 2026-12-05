@@ -1,6 +1,6 @@
 # docs/superpowers — 索引与状态
 
-本仓库有 49 份计划/设计/审查文档（22 计划 + 6 设计 + 21 评审）。它们不是同级关系：有的是当前任务清单，有的是已经死掉的方向的执行记录。
+本仓库有 **118 份**计划/设计/审查文档（48 计划 + 13 设计 + 57 评审，2026-12-05 目录实测）。它们不是同级关系：有的是当前任务清单，有的是已经死掉的方向的执行记录。
 
 本文是唯一的状态来源 —— **不确定某份文档还能不能信，先看这里，再决定读不读。**
 
@@ -17,9 +17,15 @@
 > 飞行手感 v1.1）；飞行三档的提交拆账、实装值与验收映射写进该文 §8；R18 在 §6 挂了待拍板占位。
 > **同日审计结论**：这三份「已完成」并不等价于「已验收」，修复总账见 §2 的
 > [`2026-11-11-audit-repair-list.md`](plans/2026-11-11-audit-repair-list.md)（42 条，含 5 条 P0 阻塞）。
-> 仍未逐条登记的：`reviews/2026-11-09-dome-cloud-p1-review.md`、调色板调研
-> （`plans/2026-11-09-debug-color-ui-research.md`）、11-10 三文档审计系列
-> （`reviews/2026-11-10-three-docs-audit*.md` 五份）与更早的个别漏登。
+> 当时仍未逐条登记的：`2026-11-09-dome-cloud-p1-review.md`、调色板调研、11-10 三文档审计系列五份，
+> 以及更早的个别漏登 —— **已于 2026-12-05 全部补登**，见下方 2026-12-05 记账。
+> （本节其余内容描述的是 2026-11-11 的记账状态，历史保留。）
+
+> **2026-12-05 记账（补登 11-13 → 12-05）**：`plans/` + `specs/` + `reviews/` 目录实测 **48 + 13 + 57** 份，
+> 而本索引此前只完整记账到 2026-11-11（顶部「49 份」是 11-06 时点的数，早已失效）。
+> 本次补登：§1 补 5 份设计、§2 补 18 份计划、§3 补 50 份评审（11-13 之后逐条，10-29→11-10 的 Phase-B 期按批）。
+> 补登条目的「一句话」取自各文件标题与首段，**是摘要不是验收结论**——引用前请回到原文。
+> **数量以本节为准**，不再沿用任何旧口径。
 
 状态图例：
 
@@ -88,6 +94,11 @@ src/puff-cloud.ts   近景云材质与装配（含自带的 PUFF_HAZE）
 | [`2026-11-12-toon-look-toggle-design.md`](specs/2026-11-12-toon-look-toggle-design.md) | **LIVE（期 1 已落地 2026-11-13；期 2 未动）** | 三渲二 Look 总闸（海+天+云整体，主人已拍板）：`uToon` 总闸、`skyColorTsl` 出口档位化（双镜像同步，海天铁律不破）、dome 光照量化、hue-shifted 调色层走 `applyToonLook` 载体（D1 定案，非 setTrackPatch——整字段替换会短路轨道插值，修订注记见文内 T4）。默认 0 逐位不变；描边/rim 一期不做。亮度档位 6 档已生效（主人 2026-11-12 确认）。期 1 六门收口见 §2 同日 phase1 行（两项抓帧发现：夜档暗锚**仍在账**；dome 阈值标定**已随穹顶删除作废** 2026-11-13） |
 | [`2026-11-13-cloud-layer-reduction-design.md`](specs/2026-11-13-cloud-layer-reduction-design.md) | **已落地（2026-11-13，9 Task 全绿）** | 云层收敛 5→2 的设计稿：背景层（bg-cloud，恒距环 1300–1700 m、y 带 60–650 m world-fixed、每朝向 bin 8–14 团封顶 14）+ 穿云层（puff 三壳 + 近场淡出），dome 体积链整体删除。§6 保留 `?tod=12` 只关 bg 的隔离验证与 `VEIL_INNER` 0.96→0.93 兜底修法（实测**均未触发**：硬边随 dome 删除消失、白纱进云无硬切断层）；§7 留给 builder 的决策全部按最小改造执行（新写 `bg-cloud.ts`、puff 25 朵不动、背景层不吃 haze）；§10 文档关系随 Task 8 收口（dome 三份设计/计划行已标「随穹顶云删除归档」） |
 | [`2026-11-13-painted-valley-style-alignment.md`](specs/2026-11-13-painted-valley-style-alignment.md) | **LIVE（对齐研究，2026-11-13；非任务计划）** | 第三方参考仓 `painted-valley`（`G:\DSHProject\refs\painted-valley`，MIT 代码 + CC0 美术）的逐层拆解与本仓对照。**核心结论**：它是「少色数（2–3 平涂 + 仅一条硬边）+ 笔触重采样 + 静态物一次烘焙」，不是后处理滤镜；我们目前只有 4 档等距量化（L* 步长 7.3/7.6/7.4），它是不等距 8.8/18.4/16.6。给出 P0–P5 分期（puff 2+1、dome 6 带→2 带、远海接管、陆地 B3 改写、Kuwahara/ink）、四道验收闸门与 kill 条件、8 条反面清单、参考仓文件索引。**每期开工前另出 fail-first 任务计划**。**2026-11-13 更新**：P2（dome 6 带→2 带，§5.2）已由 [云层收敛设计](specs/2026-11-13-cloud-layer-reduction-design.md) 取代（dome 已删，§5.2 已标作废）；P1 与云的视觉语言仍以 §5.1 为准 |
+| [`2026-11-17-alignment-status-handoff.md`](specs/2026-11-17-alignment-status-handoff.md) | **HISTORY（交接书）** | 「云 / 海 / 陆地 对齐现状」交接书：给接手者一份当前进度与已知偏差的盘点。跨会话接手先读它，再读当天计划 |
+| [`2026-11-17-look-investigation-sea-puff-bgcloud.md`](specs/2026-11-17-look-investigation-sea-puff-bgcloud.md) | **HISTORY（调查报告）** | 三件套视觉调查：海面 / puff 近云 / bg-cloud 大理石纹三处观感问题的归因记录，与 11-16 诊断卡、11-17 海面绘画计划同期 |
+| [`2026-11-25-far-tree-transparent-sort-contract-design.md`](specs/2026-11-25-far-tree-transparent-sort-contract-design.md) | **LIVE（契约设计）** | 透明排序契约：把 `renderOrder` 升级为具名图层，并让远树批次拥有真实位置。是 11-24 远树穿透 puff 云根因报告的落地设计（对应 `VIEW_LAYER.FAR_TREE = -960` 那一族改动） |
+| [`2026-11-28-memory-fragment-gameplay-design.md`](specs/2026-11-28-memory-fragment-gameplay-design.md) | **LIVE（玩法 2026-12-01 定稿）** | 《记忆碎片》玩法设计：三幕天色、记忆碎片与纪念卡、收集册、纸鸟群；2026-11-29 定了一局时长与滑杆、被碰到时东西怎么散。故事另立大纲（下条），**入口未定** |
+| [`2026-11-28-memory-fragment-story-outline.md`](specs/2026-11-28-memory-fragment-story-outline.md) | **HISTORY（第四稿，已被 v5 取代）** | 《记忆碎片》故事大纲第四稿（2026-12-02 按批注修正年代、照片归属、手机与信封情节）。**当前定稿是 `work/drafts/story-outline-v5.md`**（[AGENTS.md](../../AGENTS.md) 口径），本文件只作历史；玩法联动见上条 |
 
 `specs/assets/ref-0{1,2,3}-*.png` 是全部美术对齐的**参考真身**，任何配色/造型争议以它们为准。别删。
 
@@ -127,12 +138,30 @@ src/puff-cloud.ts   近景云材质与装配（含自带的 PUFF_HAZE）
 | [`2026-10-31-scorecard-gaps-technical-note.md`](plans/2026-10-31-scorecard-gaps-technical-note.md) | SUPERSEDED | AAA 图形评分卡的四项自动指标。**量法可复用**，分数针对旧实现 |
 | [`2026-10-29-phaseB-nine-improvements.md`](plans/2026-10-29-phaseB-nine-improvements.md) | HISTORY | Phase B 九项改进 |
 | [`2026-10-29-porco-sunset-dogfight.md`](plans/2026-10-29-porco-sunset-dogfight.md) | HISTORY | 最初总计划。约束章节（竖屏、缺资源降级）至今有效 |
+| [`2026-11-02-sea-shape-displacement.md`](plans/2026-11-02-sea-shape-displacement.md) | SUPERSEDED（未执行） | 把海面从「纯高度场」升级成「带水平位移的可形变表面」（浪尖前倾 / 锐化 / 可折叠，Jacobian + 移动端档位）。海面后来按 11-06 stylized-fft-ocean 路线重建，本方案未采用，只留思路 |
+| [`2026-11-09-debug-color-ui-research.md`](plans/2026-11-09-debug-color-ui-research.md) | HISTORY（调研输入） | 调色 Debug UI 的参数清单调研（dayStops / nightStops / nightWeight / awayColor / awayGain / awayHeight / glowPow / glowGain / sunTint / disc）。是 `?debug=color` 面板的输入材料，不是设计稿 |
+| [`2026-11-13-land-b2-single-patch.md`](plans/2026-11-13-land-b2-single-patch.md) | 已执行（实验体） | 陆地 B2：单块 512 m 实验体（导出面 + 接缝零），用来标定岛块尺度与拼接 |
+| [`2026-11-16-bg-cumulus-marble-diagnosis.md`](plans/2026-11-16-bg-cumulus-marble-diagnosis.md) | HISTORY（诊断卡） | 背景积云大理石纹的归因排查卡：先立归因假设与判据，交由同日的 c3-puff 执行文档收口 |
+| [`2026-11-16-bg-cumulus-marble-c3-puff.md`](plans/2026-11-16-bg-cumulus-marble-c3-puff.md) | 已执行 | 大理石纹终修：C3 噪声配比 + puff 特征放大（修订 v2），上条的落地 |
+| [`2026-11-17-stylized-sea.md`](plans/2026-11-17-stylized-sea.md) | 已执行 | 海面风格化执行计划（分支 `new-reset`，代码审阅基线 `faf16ba`）：绘画海体的宽波底色 + 亮纹/白沫转风向波，末尾交接云阶段 |
+| [`2026-11-19-visual-refinement-stages.md`](plans/2026-11-19-visual-refinement-stages.md) | 已执行（逐阶段等反馈） | 画面优化总计划：每阶段先预览、完成即停等反馈。stage1 云构图 → stage2 海面 → stage3 全天配色 → stage4 动态 → stage5 环境反射 → stage6 夜航前照灯（六阶段执行记录见 §3） |
+| [`2026-11-20-procedural-islands-plan-handoff.md`](plans/2026-11-20-procedural-islands-plan-handoff.md) | 已执行（交接） | 程序化岛群实施计划 + 新会话交接书；成文时「尚未开始陆地实现」 |
+| [`2026-11-22-flight-feel-clouds-and-water.md`](plans/2026-11-22-flight-feel-clouds-and-water.md) | 已实施（**真机未测**） | 群岛飞行体验优化之一：首轮 + 云型补充均已实施，桌面 WebGPU 已复核，目标手机待测 |
+| [`2026-11-22-flight-visual-effects.md`](plans/2026-11-22-flight-visual-effects.md) | 已实施（**真机未测**） | 计划二：俯冲动态模糊与近水画面表现。桌面已验证 |
+| [`2026-11-22-procedural-archipelago-atmosphere.md`](plans/2026-11-22-procedural-archipelago-atmosphere.md) | 已实施（**真机未测**） | 计划三：程序化群岛的光、空气与地标 |
+| [`2026-11-22-procedural-islands-session-handoff.md`](plans/2026-11-22-procedural-islands-session-handoff.md) | HISTORY（交接） | 岛群与植被交接书：岛群 / 近岸倒影 / 手绘草坡已推 `new-reset`，停在「空中植被预览，用户未确认这版风格」 |
+| [`2026-11-22-stylized-island-trees.md`](plans/2026-11-22-stylized-island-trees.md) | 已执行 | 低开销风格化树木：先做一棵风偏海岸阔叶树放回 110 m 正午进场航线；按「海上先认树冠与林缘高低、越岸才看分叉」分配三角面 |
+| [`2026-11-23-coastal-flight-atmosphere.md`](plans/2026-11-23-coastal-flight-atmosphere.md) | 已实施 | 黄昏海湾低空飞行氛围三项（远岸 / 海面 / 翼旁），手绘群岛已启用；可按第 2/6/10 秒依次比较 |
+| [`2026-11-23-low-flight-surface-interaction.md`](plans/2026-11-23-low-flight-surface-interaction.md) | 已实施（两轮） | 低空飞行与植被、沙滩、海面的交互；验收镜头为约 8 秒越岸飞行，执行报告见 §3 同名评审 |
+| [`2026-11-23-selective-island-shadows.md`](plans/2026-11-23-selective-island-shadows.md) | 已实施（桌面验收） | 群岛低开销阴影：水陆机影 + 船屋墙脚阴影。**注意版权局限**：没有「只关阴影」的 URL 钩子，12-04 卡顿消融未能覆盖它 |
+| [`2026-12-03-flight-feel-v2.md`](plans/2026-12-03-flight-feel-v2.md) | 已实施（默认） | 飞行手感 v2：拉起 / 俯冲有分量、松杆回平有余韵、镜头「飞机先动、镜头后跟」、修世界轴死区。**新手感是默认值**，`?feel=v1` 回退旧手感 |
+| [`2026-12-03-before-noon-story-integration.md`](plans/2026-12-03-before-noon-story-integration.md) | LIVE（跨会话接续） | 《正午之前》剧情接入后续实施计划的接续入口。故事侧文本与设定在 `kb/`、`work/`，本文件只管接入游戏的那一半 |
 
 ---
 
 ## 3. 评审记录（reviews/）
 
-14 份，**绝大多数 HISTORY**。它们是决策台账：为什么 128² 不是 256²、哪一版在哪块 GPU 上黑屏、
+57 份，**绝大多数 HISTORY**。它们是决策台账：为什么 128² 不是 256²、哪一版在哪块 GPU 上黑屏、
 哪次白雾把帧糊死。写代码不需要读，**但任何「当初为什么」的问题答案都在这**。
 
 2026-11-07 新增两份，都是「代码已改、结论待复核」的类型，**别当成已修好的验收报告**：
@@ -174,6 +203,68 @@ src/puff-cloud.ts   近景云材质与装配（含自带的 PUFF_HAZE）
 海面与穹顶云相关的 5 份评审（`cloud-sea-sun-audit` / `four-fixes` / `sea-fbm-*` /
 `sea-techart`）已在 2026-11-06 随实现一起删除 —— 它们描述的对象已经不存在，
 留着的价值低于误读的成本。原始内容仍在 git 历史里：`git show a842657:docs/...`。
+
+### 2026-11-13 → 11-24（补登，逐条）
+
+**海与云的两条主干**
+- [`2026-11-17-stylized-sea-review.md`](reviews/2026-11-17-stylized-sea-review.md) — 海面绘画候选的实现与桌面验证：宽波维持柔和底色，亮纹与白沫转到过滤后的风向波高度/坡度/曲率上。
+- [`2026-11-18-bg-cloud-flight-stability.md`](reviews/2026-11-18-bg-cloud-flight-stability.md) — 背景云飞行稳定性：此前 250 m 重烘同时移动云布局与其观察者，两者保持相对关系。
+- [`2026-11-18-daylight-and-time-control.md`](reviews/2026-11-18-daylight-and-time-control.md) — 昼夜与时间控制：`+ UI` 面板加 00:00–24:00 一分钟步进滑杆 + 四个 shortcut。
+- [`2026-11-18-puff-distant-scatter.md`](reviews/2026-11-18-puff-distant-scatter.md) — puff 远场补云：仍在用旧遭遇门实验（每 10 秒放行一朵）。
+- [`2026-11-19-bg-cloud-spatial-review.md`](reviews/2026-11-19-bg-cloud-spatial-review.md) — **背景云视差与远雾回收**：背景云从整张固定天空立方图改为有独立世界位置的远景云片；默认启用，`bgmotion=fixed` 回到旧固定模式。
+
+**画面优化六阶段（11-19，`visual-refinement-stages` 的逐阶段记录）**
+- stage1 [`cloud-composition-stage1`](reviews/2026-11-19-cloud-composition-stage1.md)（新增 16 张极远背景云卡片，复用中型云烘焙纹理）→ stage2 [`sea-refinement-stage2`](reviews/2026-11-19-sea-refinement-stage2.md) → stage3 [`scene-grade-stage3`](reviews/2026-11-19-scene-grade-stage3.md) → stage4 [`motion-style-stage4`](reviews/2026-11-19-motion-style-stage4.md) → stage5 [`cloud-reflection-stage5`](reviews/2026-11-19-cloud-reflection-stage5.md) → stage6 [`headlight-stage6`](reviews/2026-11-19-headlight-stage6.md)。stage2–6 均「实现与回归完成，等画面反馈」，**未记录最终拍板**。
+
+**11-20 九份（云 / 海 / 相机 / 天际）**
+- [`cloud-layout-video-review`](reviews/2026-11-20-cloud-layout-video-review.md) — 用户录屏反馈抽帧（`屏幕录制 2026-11-20 145730.mp4`，490×730，2.2 s）：云层排列与尺寸层次。
+- [`low-flight-cloud-repairs`](reviews/2026-11-20-low-flight-cloud-repairs.md) — 低空高光、贴海尾迹与背景云斜切线；固定 17:00、60 m→7 m 逐项关闭，结论「大片浅色主要来自太阳光路」。
+- [`night-reflection-cloud-scatter`](reviews/2026-11-20-night-reflection-cloud-scatter.md) — 夜间云倒影更明显但不整体提亮海面；bg-cloud / puff 避免成批跳出。
+- [`offscreen-clouds-object-reflection`](reviews/2026-11-20-offscreen-clouds-object-reflection.md) — 屏幕外补云、云心遮挡与物体反射；旧版 0.9 s 放行一朵但淡入需 4 s，且未用真实相机视锥。
+- [`player-experience-camera`](reviews/2026-11-20-player-experience-camera.md) — 独立 Chrome WebGPU 标签 + CDP 真实鼠标按下/拖动/松开来触发生产输入，复核俯仰相机。
+- [`puff-reflection-softness`](reviews/2026-11-20-puff-reflection-softness.md) — puff 倒影像贴片、有突然出现感（用户反馈）。
+- [`sea-ring-seam`](reviews/2026-11-20-sea-ring-seam.md) — 海面断续横线根因：`holeInset` 只参与位移 mip 混合，网格索引仍按原始 `inner` 挖孔，前两道交界实际相切。
+- [`solar-meridian-line`](reviews/2026-11-20-solar-meridian-line.md) — 15:53 天空与水面黑色虚线（`tod=15.883333333` 复现）。
+- [`upper-sky-scatter`](reviews/2026-11-20-upper-sky-scatter.md) — 开局抬头的上方云覆盖：固定远景只覆盖约 1.5–7° 低空地平线。
+
+**11-21 岛群四阶段 + 两轮复测（`procedural-islands` 的验收链）**
+- 阶段 0 [`island-baseline`](reviews/2026-11-21-island-baseline.md)（`new-reset`，起点 `431f393`）→ 阶段 1 [`single-island`](reviews/2026-11-21-single-island.md) → 阶段 2 [`island-vegetation`](reviews/2026-11-21-island-vegetation.md) → 阶段 3 [`archipelago`](reviews/2026-11-21-archipelago.md)。
+- [`meadow-flight`](reviews/2026-11-21-meadow-flight.md) — 岛群草坡与树林首次绘制复测。
+- [`aerial-field-shading`](reviews/2026-11-21-aerial-field-shading.md) — 110 m 越岸 A/B（同种子同机位各 160 帧，终点 (72, 110, −215.667)）。
+
+**11-22 两份（树与卡顿的第一次交手）**
+- [`baked-island-oaks`](reviews/2026-11-22-baked-island-oaks.md) — 110 m 航线上「预生成叶簇树」vs「风偏阔叶树」同起点对照。
+- [`island-flight-stutter`](reviews/2026-11-22-island-flight-stutter.md) — **卡顿第一次归因**：110 m 航线首分钟 75–108 ms 长帧；已修「零步长预热」与「近景草逐块 InstancedMesh 导致管线重建 104/106 → 1」；遗留「剩余耗时未归因 + 真机未测」。
+
+**11-23 → 11-24**
+- [`cloud-clearance-and-flight`](reviews/2026-11-23-cloud-clearance-and-flight.md) — 群岛云型、云底净空与低空飞行复核（在阴影提交 `0c8b653` 上继续，360×576）。
+- [`flight-clouds-water-and-atmosphere`](reviews/2026-11-23-flight-clouds-water-and-atmosphere.md) — 11-22 三份计划的执行记录。
+- [`low-flight-surface-interaction`](reviews/2026-11-23-low-flight-surface-interaction.md) — 低空越岸与树冠侧飞，两轮执行报告（每 8 模拟帧采一张）。
+- [`selective-island-shadows`](reviews/2026-11-23-selective-island-shadows.md) — 船屋航线水陆机影与墙脚阴影（基线 `aec9c76`，九秒并排录像）。
+- [`2026-11-24-far-trees-punch-through-puff-clouds.md`](reviews/2026-11-24-far-trees-punch-through-puff-clouds.md) — **远景树穿透 puff 云根因**：不是 billboard 深度算错、也不是构图交错，`positionNode` 全量重建了位置。修法见 [`11-25 透明排序契约`](specs/2026-11-25-far-tree-transparent-sort-contract-design.md)。
+
+### 2026-12-04 卡顿调查三份（**当前唯一入口是合并文档**）
+
+一晚上的三分归因，读起来有先后依赖，**先读合并文档再回源报告**：
+
+1. [`2026-12-04-archipelago-stutter-attribution.md`](reviews/2026-12-04-archipelago-stutter-attribution.md) — 性能基准侧（40 KB）：15 次运行 + 两次消融 + 冻结普查，把长帧分成「启动一次性 / GC / 周期捕获 / 位置流式」四类。**核心修正**：`?land=single` 消融证明按位置复现的尖峰不是岛块流式（去掉流式后反而更多）。
+2. [`2026-12-04-island-flight-periodic-stutter-attribution.md`](reviews/2026-12-04-island-flight-periodic-stutter-attribution.md) — 技术美术侧（17 KB）：同一 URL 同页 A/B。**核心判据**：正常帧 GPU 排空 p50 = 17.3 ms 已越过 16.7 ms vsync 预算，队列常年积压 1–3 帧；hitch 帧 JS 只有 5.8–14 ms，主线程无罪。附消融矩阵九格与「`?sea=0` 不停 FFT compute」这条机制陷阱。
+3. [`2026-12-04-stutter-consolidated-summary.md`](reviews/2026-12-04-stutter-consolidated-summary.md) — **合并入口（11 节）**：结论 / 复现基线 / 三分归因 / 主因排序 / 消融矩阵 / 被排除候选 / 代码侧机制 / 处置候选六条 / 判读纪律七条 / 复现命令 / 未覆盖项。要办案、要复测、要给下一个 agent 交接，只读这份。
+
+**判读纪律（两轮调查都踩过，写在这里防复发）**：① `npm run dev` 的 Vite 只监听 `::1`，采集器用 `localhost` 会 `ERR_CONNECTION_REFUSED`，要用 `--host 127.0.0.1`；② `frameCost`/帧内计时区间必须先确认真的覆盖飞行窗口，否则全是 0；③ 一次只动一条消融，两条同开无法归因。
+
+### 2026-10-29 → 11-10 Phase-B 期十四份（按批登记，HISTORY）
+
+Phase-B 九项改进（Task 7–15）与渲染管线的执行/审核链：
+- [`2026-10-29-phaseB-nine-improvements-review.md`](reviews/2026-10-29-phaseB-nine-improvements-review.md) — 对 [`plans/2026-10-29-phaseB-nine-improvements.md`](plans/2026-10-29-phaseB-nine-improvements.md)（423 行）的逐条评审。
+- [`2026-10-29-task16-post-pipeline-review.md`](reviews/2026-10-29-task16-post-pipeline-review.md) — Task 6.5 / 6.6 / 16 rev.3 的后处理管线评审。
+- [`2026-10-30-phaseB-tasks7-15-audit.md`](reviews/2026-10-30-phaseB-tasks7-15-audit.md) — `git diff 55bf796..HEAD` 式审计（11 commits）。
+- [`2026-11-01-frame-acceptance-run1.md`](reviews/2026-11-01-frame-acceptance-run1.md) / [`run2`](reviews/2026-11-01-frame-acceptance-run2.md) — 帧级验收两轮，**run2 推翻了 run1 的三条结论**。
+- [`2026-11-01-post-pipeline-dof-blank-frame.md`](reviews/2026-11-01-post-pipeline-dof-blank-frame.md) — `POST_HIGH` + `dof:true` 整帧均匀棕褐色，`?post=0` 正常。
+- [`2026-11-01-progress-handoff.md`](reviews/2026-11-01-progress-handoff.md) — 8 个提交的推送前交接。
+- [`2026-11-02-tonemap-hull-resolution.md`](reviews/2026-11-02-tonemap-hull-resolution.md) — 「海面饱和凸包矛盾」被证明是量测假象。
+- [`2026-11-09-dome-cloud-p1-review.md`](reviews/2026-11-09-dome-cloud-p1-review.md) — 穹顶云 P1 达成「能渲染、能量测、可调」，视觉仍是薄纱；**随 dome 整体删除而作废**。
+- [`2026-11-10-three-docs-audit.md`](reviews/2026-11-10-three-docs-audit.md) 及 [`-round2`](reviews/2026-11-10-three-docs-audit-round2.md) / [`-round3`](reviews/2026-11-10-three-docs-audit-round3.md) / [`-round3-fixes`](reviews/2026-11-10-three-docs-audit-round3-fixes.md) / [`-fixes`](reviews/2026-11-10-three-docs-audit-fixes.md) 四份 — 三份文档三轮交叉审核与修复指南。
 
 ---
 
@@ -256,3 +347,4 @@ src/puff-cloud.ts   近景云材质与装配（含自带的 PUFF_HAZE）
 | **R18** | 穹顶云「暗底亮顶」这个视觉语言要不要做。门 4 现只判「受光/背光双峰分离，**不规定极性**」，是刻意留的中性判据 | **已作废（2026-11-13）**——穹顶云链条按 [`cloud-layer-reduction-design`](specs/2026-11-13-cloud-layer-reduction-design.md) 整体删除，R18 失去主语。本行与「主人 2026-11-13 答复可以要」一并只作历史留档，**不要**再排期 | 无影响。dome 模块删除后门 4 与其极性判据一起消失；若将来重做体积云，届时按新设计重新立项，**不要**把这条捞回来当既有决定 |
 | **飞行 §6 三条** | ① 穿云白雾贴边不闪（目检）② 巡航 30s 能否说出"变快/变慢"（手飞）③ 低档机真机帧率（需真机） | 需主人手飞 / 真机 | 机制均已单测 pin 住，观感与真机未验收。详见 `specs/2026-11-10-flight-feel-improvement-design.md` §8.3。**① 2026-11-13 手飞回归并修复**：主人报「离得还有点距离还是会白」——根因是 `whiteout01` 把 prox **线性**映射成整屏白纱（d=1.5 即 30 m 云外 15 m 处仍有 0.225），与 `IN_CLOUD` 注释声称的「硬触发」相反；已收紧为近场带 `VEIL_INNER=0.96`（≈d 1.075 / 30 m 云约 2.5 m）+ 兜底瓣起点 `INTERIOR_FADE.START` 0.7→0.88，单测新增 d=1.35/1.5 处必须为 0 的回归守卫（750 用例绿）。**手飞验推迟（主人 2026-11-13 裁定）**：云本身马上要重做，白纱「进云是否断层」并入减层之后的验收（[云层收敛计划](plans/2026-11-13-cloud-layer-reduction.md) Task 9），现在不单独排期。**① 2026-11-14 冻结帧验收已过**：云层收敛 Task 9 gate 4 穿云拦截序列（入口白纱 0→0.345→0.45 两拍爬升、无单帧跳变、无空间硬切断层，峰值 0.45=WHITEOUT_MAX），证据 `artifacts/cloud-layers/matrix/probe/intercept-*`——**主人手飞体感签收仍待**，冻结帧证据只作机制验收记账 |
 | **65° 档超域两症**（2026-11-13 实跑发现） | `?tod=12`（el=65°）帧上有两个不合应然的现象，**默认参考档 6.97° 实测都没有**（`?qa=frozen` 对照帧干净）：**(a) 地平线绿带**——地平线上方约 24 px 的青→绿→黄过渡，行剖面 hue 214.5→162.5→123.2→62.1→33.0，sat 仅 0.08–0.13 但 lum 0.43–0.53 反高于上方紫空 0.31–0.34；65° 键 `dayStops` 是 `#e78b51/#d98aa5/#7d63b4/#57408a`（无绿），故绿色不可能来自 ramp，疑为 `seaHazeEndpoints` 能量比在超域处串色。**(b) 穹顶硬分界**——天空出现带笔直斜边与水平硬线的紫色楔形；`?dome=0` A/B 确认属穹顶家族（关掉即消失，近景 puff 原样保留），而 `dome-cloud.ts:18-19` 写着「盒壁处 `fadeEnd` 已经让云全透明，所以看不见盒子边」——该不变式在 65° 档失效（`fadeEnd` 按**相机距离**淡出，管不到视线在 slab 内的**路径长度**） | 待定级：绿带走一次 `seaHazeEndpoints(65°)` 直读 A/B；硬边需确认是 slab 出射面还是 deck 实体边缘（两者都关在 `?dome=0` 下，目前无分档杠杆），再决定加路径长度渐隐还是收 `fadeEnd` | 不阻塞默认交付：默认 6.97° 档逐位不变（G1/G4 已证），`?tod` 为 opt-in 路径。两症同源（都在新补的 65° 档），**建议合并成一条「65° 档收口」任务**再动。证据帧：本地 `ab-dome-on/off.png`、`ref-tod-default-frozen.png` + 行剖面探针（尚未入 `artifacts/`） |
+| **岛群航线卡顿处置**（2026-12-04 调查完成，**未动手**） | `/?land=archipelago&treelook=baked` 上的「一顿一顿」已定性，**不是**周期性重建、不是 GC、不在主线程：high 档 GPU 每帧预算常年越线（正常帧 GPU 排空 p50 = 17.3 ms > 16.7 ms vsync 预算，p90 35.4 / p99 64.9），队列积压 1–3 帧，任何一次性 GPU 增量就把队尾那帧挤出去 → 33/50/67/117 ms 漏拍成簇。处置候选六条按代价排序：① 物体反射 30 Hz→15 Hz（或 512→384）② C1 第二级 FFT 隔帧派发 ③ 云立方图烘焙 8→4 条带 ④ 低端默认 `postfx=noDof` ⑤ 给 `?sea=0` 补「同时停 FFT 派发」语义（现在只隐藏 mesh，`sea/material.ts` 的 compute 照跑）⑥ 补全 `compileAsync` 预热（现只预热 treePreview 三个近树 batch） | 需主人拍板先动哪条（**建议只做 ①**，单点、可 A/B、不改视觉语言），并给一台目标真机 | 不阻塞默认交付（桌面 high 档平均 58–60 fps，hitch 平均 19 秒一次）。**动手前先读合并报告 §7「被排除候选」与 §8「处置候选」**，否则会重复已否证的路径（GC / 远树淡入 / 岛块流式 / 着色器编译）。证据：[合并报告](reviews/2026-12-04-stutter-consolidated-summary.md)、[技术美术源报告](reviews/2026-12-04-island-flight-periodic-stutter-attribution.md)、[性能基准源报告](reviews/2026-12-04-archipelago-stutter-attribution.md) + `artifacts/stutter-2026-12-04/`、`artifacts/stutter-investigation/` |

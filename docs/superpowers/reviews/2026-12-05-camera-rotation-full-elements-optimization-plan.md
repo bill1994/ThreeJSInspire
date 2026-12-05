@@ -1,0 +1,206 @@
+# 旋转飞机镜头与全元素开启：实测归因与优化方案（2026-12-05）
+
+> [!NOTE]
+> **与前序静态报告的定位分工**
+> - 本报告聚焦真实游玩场景下的**高分屏（`560×996 @ dpr=1.5`，实际缓冲 `840×1495`）+ 持续旋转飞机镜头 + 全元素开启（体积云、夜间头灯、低空掠海/草地尾流、剧情天色过渡）**，全部结论由 2026-12-05 同机串行实测数据支撑，**未改动任何 `src/` 产品代码**。
+> - 直线定高巡航（`520×1000 @ dpr=1`）基线与 12-04 历史核验勘误见 [2026-12-04 静态/直线巡航卡顿基线报告](file:///g:/DSHProject/ThreeJSInspire/docs/superpowers/reviews/2026-12-04-stutter-consolidated-summary.md)。
+
+---
+
+## 0. 一句话结论
+
+在高分屏与持续旋转镜头下，卡顿由**三股叠加机制**共同制造，而非单一原因：
+
+1. **【最突出的尖峰源】旋转镜头把运行期管线懒编译（`createRenderPipeline`）放大 3 倍**：静态直飞 45 s 仅触发 `5` 条延迟管线编译；持续旋转镜头扫过不同岛屿树群后跳升至 **`15` 条**。即使把整个后处理完全关闭（`A5-no-post`，`gpuP50 = 10.1 ms`），依然出现 `11` 次 `>50 ms` 尖峰，且 **11/11（100%）全部紧随 `dPipe > 0` 发生**（滞后 2–3 帧表现为 51–123 ms 漏拍）。根因是 [archipelago.ts](file:///g:/DSHProject/ThreeJSInspire/src/land/archipelago.ts#L211-L222) 为每座岛新建不同 `data.trees.length` 的 `THREE.InstancedMesh`，触发 Three.js WebGPU `createInstanceMatrixNode` 按实例数切分着色器管线；而切换高低档时 [object-reflection.ts](file:///g:/DSHProject/ThreeJSInspire/src/sea/object-reflection.ts#L67) 销毁并重建材质更会引发高达 **515.6 ms** 的瞬时冻结。
+2. **【GPU 基线最大常驻大户】`dpr=1.5` 下的全分辨率后处理 + 体积云**：将像素量放大 `2.41×` 后，关闭后处理（`A5`）把 `gpuP50` 从 `18.4–35.7 ms` 直接压到 **`10.1 ms`**（`gpuP95` 从 `51.1–62.0 ms` 压到 **`20.8 ms`**）；其中仅 DOF 贡献约 `16–27 ms` 尾延迟，全分辨率 Bloom + SMAA 贡献约 `7.0 ms` p50 / `14.5 ms` p95；近景 64 步体积云与烘焙远树各占尾延迟约 `10–21 ms`。
+3. **【旋转正反馈放大器】镜像反射 `angleTo < 0.06` 门控在掉帧簇内被击穿 + 剧情天色过渡全量重烘**：
+   - 稳态 60 fps 转弯时 `camDegP95 ≈ 1.06°`，`objectReflection` 实际维持 `~23.4 Hz`；但一旦发生单帧掉帧，`dt` 跨过 33 ms 且相邻帧视角差超过 `0.06 rad（3.44°）`，[object-reflection.ts](file:///g:/DSHProject/ThreeJSInspire/src/sea/object-reflection.ts#L59-L60) 的节流阀立即失效，导致掉帧簇内连续数帧 100% 强制执行全场景镜像反射（阶段一 **64/64 条 `>50 ms` 长帧全部叠加了 `objectReflection`**）。
+   - 模拟剧情幕间天色过渡（`S4-tod`）持续推进太阳时，`bg-cumulus` 连续重烘 `1024²` tile 并整拷发布，帧率暴跌至 **`46.5 fps`**、`gpuP50 = 61.9 ms`、`>100 ms` 达 **`9` 次**（最长 `212.4 ms`）。
+
+---
+
+## 1. 测量环境、控制组与旋转协议
+
+### 1.1 软硬件口径
+
+| 项目 | 实测口径 |
+|---|---|
+| 构建产物 | `npm run build`（`tsc --noEmit && vite build` 零报错，`dist/` 静态服务 `127.0.0.1:4320`） |
+| 浏览器 / 后端 | Chrome `158.0.8127.37` · Three.js `r186` · WebGPU |
+| GPU Adapter | `vendor: amd`, `architecture: rdna-1`（由 `navigator.gpu.requestAdapter().info` 实录） |
+| 高分屏视口 | `560×996 @ dpr=1.5` → 实际渲染缓冲 **`840×1495`**（`1,255,800` px，对比 12-04 `520×1000` 为 **`2.41×`** 像素量）；`objectReflection` 缓冲为 **`288×512`** |
+| CDP 隔离与输入 | 独立 profile、单 tab 独占 GPU；通过 CDP `Input.dispatchMouseEvent` 以 33 ms 节拍持续拖拽画布，真实驱动 [input.ts](file:///g:/DSHProject/ThreeJSInspire/src/input.ts) 做连续 S 弯盘旋与拉升俯冲（45 s 内累计偏航 `~1388°`）；每轮预热 3.5 s 后采集 45 s，核验首尾 `world.quality` |
+| 探针产物 | [probe.js](file:///g:/DSHProject/ThreeJSInspire/artifacts/stutter-2026-12-05/probe.js)、[measure-rotation.mjs](file:///g:/DSHProject/ThreeJSInspire/artifacts/stutter-2026-12-05/measure-rotation.mjs)、`summary-stage1.json`、`summary-stage2.json`、`runs/*.json` |
+
+### 1.2 环境控制组（30 s，560×996 @ 1.5x）
+
+| 控制组 | 帧数 | fps | dt p50 | p95 | p99 | max | >40 ms | >50 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `blank`（纯 rAF） | 1799 | 59.9 | 16.7 | 16.9 | 17.9 | 18.8 | **0** | **0** |
+| `wgpu`（`wgpu-blank.html`） | 1799 | 59.9 | 16.7 | 16.8 | 16.9 | 17.1 | **0** | **0** |
+
+控制组 `>40 ms` 均为 `0`，确认浏览器、驱动与 WebGPU 呈现链路本身无周期性卡顿。
+
+---
+
+## 2. 阶段一实测：静态直飞 vs 持续旋转镜头 vs 全元素场景
+
+> 下表全部基于 45 s 实测窗口（`quality` 全程保持 `high -> high`）。`nearPipe(<=5f)` 指该 `>50 ms` 长帧前 0–5 帧内存在 `createRenderPipeline > 0`；`objRefl50` 指该 `>50 ms` 长帧同帧触发了 `objectReflection` 捕获。
+
+| 编号 | 场景与配置 | 分辨率(缓冲) | fps | dt p50 / p95 / p99 / max | >40 / >50 / >100 | nearPipe / pipes | objRefl50 / Hz | gpu p50 / p95 / max | 累计偏航 |
+|---|---|---|---:|---|---:|---:|---:|---:|---:|
+| `S0-1x` | 直线静态（对齐 12-04） | `520×1000` | 59.1 | 16.7 / 17.0 / 22.2 / 106.9 | 9 / 7 / 1 | 4 / 5 | 7 / 23.81 | 16.0 / 23.1 / 144.5 | 0° |
+| `S0-1.5x` | 直线静态（高分屏） | `840×1495` | 59.4 | 16.7 / 17.2 / 21.7 / 71.6 | 6 / 2 / 0 | 0 / 5 | 2 / 23.91 | 17.5 / **38.4** / 188.6 | 0° |
+| `S1-rot` | **持续旋转镜头（默认全开）** | `840×1495` | **56.8** | 16.7 / 20.7 / **35.4** / **132.2** | **22 / 13 / 3** | **10 / 15** | **13** / 23.39 | **35.7 / 62.0** / 268.2 | 1389° |
+| `S2-night` | 夜间 + 头灯 + 旋转 | `840×1495` | 56.7 | 16.8 / 21.2 / 30.2 / 93.0 | 19 / 10 / 0 | 4 / 15 | **10** / 23.48 | **36.2 / 64.4** / 204.4 | 1388° |
+| `S3-low` | 低空掠岛/掠海（`alt=18`） | `840×1495` | 58.2 | 16.7 / 18.2 / 25.2 / **169.5** | 17 / **14 / 6** | 8 / 13 | **14** / 23.48 | 18.2 / 52.4 / 286.5 | 1323° |
+| `S4-tod` | 旋转 + 连续天色过渡 | `840×1495` | **46.5** | **20.3 / 28.2 / 48.3 / 212.4** | **24 / 18 / 9** | 14 / 15 | **18** / 21.75 | **61.9 / 83.3** / 340.9 | 1382° |
+
+### 阶段一核心现象拆解
+
+1. **高分屏静态（`S0-1x` → `S0-1.5x`）**：像素量增至 `2.41×` 后，`gpuP95` 从 `23.1 ms` 抬升至 `38.4 ms`（+66%），说明像素填充敏感型 pass（后处理、全屏混合与海面片元）在真实 DPR 下的尾成本被显著放大。
+2. **旋转镜头对卡顿的质变（`S0-1.5x` → `S1-rot`）**：
+   - `>50 ms` 长帧由 `2` 次暴增至 **`13` 次**，`>100 ms` 由 `0` 增至 **`3` 次**（最长 `132.2 ms`），`dtP99` 由 `21.7` 跳到 `35.4 ms`，`gpuP50` 由 `17.5` 跳到 `35.7 ms`（队列积压从 1 帧翻倍到 2 帧）。
+   - **为什么 `pipesTotal` 从 `5` 跳到 `15`？** 排查 [archipelago.ts](file:///g:/DSHProject/ThreeJSInspire/src/land/archipelago.ts#L211-L222) 与 `node_modules/three/build/three.webgpu.js`（`createInstanceMatrixNode` `:18860-18874`）：每座流式岛屿新建的 `farTrees` / `proxyTrees` `InstancedMesh` 实例数 `data.trees.length` 各不相同，而 Three.js WebGPU 节点系统将 `instanceMatrix.count` 直接固化在节点/管线状态里（注：[vegetation.ts](file:///g:/DSHProject/ThreeJSInspire/src/land/vegetation.ts#L274-L288) 注释已明写 *"Three keys the built-in InstancedMesh node graph by the object's UUID"*，因此草地早已改用 `InstancedBufferGeometry` 规避，但树木仍用 `InstancedMesh`）。旋转镜头把两侧之前不在视锥内的岛屿树群、船屋 LOD、灯塔等拉入视锥时，就会在飞行途中现编管线（每次 `dPipe > 0` 触发 `gpu = 70..258 ms`，并在 2–3 帧后制造 60–132 ms 呈现停顿）。
+   - **为什么 `64/64` 条 `>50 ms` 长帧全部伴随 `objRefl=1`？** 平稳 60 fps 转向时每帧转角仅 `~0.74°–1.06°`（`< 3.44°` 阈值），因此 `objReflHz` 总体在 `23.4–23.9 Hz`（约 40–41% 的帧触发）；**但一旦因管线编译或视野负载引发单帧 `dt > 40 ms`，相机在单帧或跨帧内的旋转角瞬间跃至 `3.1°–6.1°`（`0.055–0.107 rad`），击穿 `angleTo < 0.06` 门控**。在 `S1-rot` `i=1195..1200` 簇内可见连续 5 帧 `objR=1` 且帧间隔连掉 `59.5 → 84.5 → 75.4 → 106.6 → 44.9 → 116.7 ms`——镜像反射在此充当了**「掉帧放大器与正反馈锁死器」**。
+3. **夜间头灯（`S2-night`）**：`gpuP50 = 36.2 / gpuP95 = 64.4 ms` 略重于 `S1-rot`（`35.7 / 62.0`），头灯 20 步全屏锥体 raymarch 与灯塔光束带来小幅常驻增量。
+4. **低空掠海/掠岛（`S3-low`）**：`>100 ms` 达 **`6` 次**（最长 **`169.5 ms`**），并出现全场唯一一条飞行期主线程 `longtask`（`t=40081.3 ms, dur=54 ms`，同帧 `js=54.3 ms`）。`triP50 = 130.9k`、`wbP50 = 310` 均高于高空旋转，主要受近景草地 8 段尾流、碎屑粒子与 `SkimField` CPU/GPU 写入叠加影响。
+5. **连续天色过渡（`S4-tod`，模拟剧情幕间）**：`bg-cumulus` 每帧收到新的 `paletteVersion` 后持续重烘 `1024²` tile 并在每周期整拷全部 tile（`writeBuffer` 中位数飙升至 `368`，`objRefl` 占比被动升到 `46.8%`），导致 `fps` 跌至 **`46.5`**、`dtP50 = 20.3 ms`、`gpuP50 = 61.9 ms`、`>100 ms = 9` 次（最长 `212.4 ms`）。此外尽管 `dtP50` 已过 20 ms 且 `fps=46.5`，因帧间仍有 `<24 ms` 帧穿插，`SLOW_FRAME_LIMIT = 60`（要求**连续** 60 帧 >24 ms）自始至终未能触发降档保护。
+
+---
+
+## 3. 阶段二实测：高分屏旋转镜头消融矩阵（A1–A9）
+
+全部运行均在 `560×996 @ dpr=1.5`（`840×1495`）+ 持续旋转镜头下串行测 45 s（`A9` 为同页交替 15 s × 3 轮）。
+
+| 编号 | 消融配置 | fps | dt p50 / p95 / p99 / max | >50 / >100 | nearPipe / pipes | gpu p50 / p95 / max | objReflHz | 剥离结论 |
+|---|---|---:|---|---:|---:|---:|---:|---|
+| `S1-rot` | 基线（轮初） | 56.8 | 16.7 / 20.7 / 35.4 / 132.2 | 13 / 3 | 10 / 15 | 35.7 / 62.0 / 268.2 | 23.39 | 高分屏旋转基线（2 帧队列） |
+| `B0-end` | 基线（轮末漂移校验） | 58.4 | 16.7 / 18.3 / 28.0 / 120.7 | 14 / 3 | 9 / 15 | 18.4 / 51.1 / 187.6 | 23.62 | 无明显漂移（1–2 帧边界波动） |
+| `A1` | `&objectreflection=off` | 58.6 | 16.7 / 18.3 / 28.6 / 118.7 | 11 / 2 | 7 / **12** | 18.6 / 52.5 / 175.8 | 0 | 省 3 条反射管线；`>50 ms` 仍由其余 12 条懒编译及尖峰主导 |
+| `A2` | `&puff=0` | 58.3 | 16.7 / 18.8 / 27.0 / 142.3 | 13 / 4 | 7 / 14 | 18.5 / 54.8 / 324.9 | 23.55 | 单关近景云无法压低 `gpuP95`（其余 14 条编译仍在） |
+| `A3` | `&pufflook=legacy` | 58.6 | 16.7 / 17.6 / 27.2 / 136.8 | 12 / 3 | 8 / 15 | 17.8 / **40.9** / 205.3 | 23.63 | 去掉 64 步 3D raymarch，`gpuP95` 降 **10.2–21.1 ms** |
+| `A4` | `&postfx=noDof&dof=0` | **58.9** | 16.7 / 17.3 / 25.7 / 143.2 | 10 / 1 | 8 / 15 | 17.1 / **35.3** / 170.6 | 23.77 | 关 DOF 砍掉 `~16–27 ms` 尾延迟，`>100 ms` 降至 1 |
+| `A5` | `&post=0` | **58.9** | 16.7 / **17.0 / 21.8** / 123.0 | **11 / 1** | **11 / 15** | **10.1 / 20.8** / 182.7 | 23.59 | **非编译长帧彻底归 0（11/11 全是懒编译）**；隔离 Bloom+SMAA ≈ `7 ms p50 / 14.5 ms p95` |
+| `A6` | `&reflectionstage=previous` | 58.1 | 16.7 / 17.7 / 32.1 / 159.9 | 17 / 4 | 11 / 15 | 17.9 / 49.7 / 211.7 | 23.45 | 停 0.25 s 云反射对旋转尖峰无显著改善 |
+| `A7` | `&sea=0` | 58.6 | 16.7 / 17.7 / 26.4 / 109.2 | 14 / 3 | 7 / **12** | 17.7 / 43.9 / 270.4 | 0 | 隐式停 `objectReflection` + 停海面，保留 C0/C1 FFT |
+| `A8a` | `&treelod=hard` | 58.6 | 16.7 / 18.0 / 28.4 / 166.8 | 10 / 1 | 6 / 14 | 17.8 / 53.4 / 188.7 | 23.83 | 硬剔除减少部分 `>100 ms` 尾刺 |
+| `A8b` | `&treelook=original` | 58.8 | 16.7 / 18.2 / 26.0 / 120.4 | 11 / 1 | 6 / 14 | 17.8 / **40.7** / 208.6 | 23.70 | 不用烘焙远树 4 采样，尾延迟降 **10.4–21.3 ms** |
+
+### 专项：`A9-toggle-rot` 同页 High / Low 交替（15 s × 3 轮，持续旋转）
+
+| 分段 | fps | dt p99 | dt max | >50 ms | gpu p50 | gpu p95 | pipesTotal | objReflHz |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `high#0` | 58.9 | 24.2 | 77.7 | 3 | 18.2 | 48.6 | 7 | 23.84 |
+| `low#0` | 59.2 | 19.1 | 90.3 | 4 | **6.6** | **10.0** | 4 | 14.80 |
+| `high#1` | 58.7 | 30.5 | 102.8 | 3 | 17.5 | 35.9 | 5 | 23.74 |
+| `low#1` | **59.7** | 19.4 | 51.9 | **1** | **6.5** | **14.7** | 2 | 14.58 |
+| `high#2` | 58.8 | 30.4 | 74.3 | 4 | 18.2 | 53.0 | 9 | 23.67 |
+| `low#2` | 59.1 | 26.4 | 64.4 | 6 | **6.9** | **18.0** | 6 | 14.65 |
+
+> [!IMPORTANT]
+> **`A9` 与 `A5` 共同揭示的最关键事实**
+> 1. **`A5-no-post` 是决定性的证明**：在完全关掉后处理后，`gpuP50` 跌至 `10.1 ms`、`gpuP95` 跌至 `20.8 ms`，**所有非管线编译引起的 `>50 ms` 长帧直接降为 `0`**；剩下的 `11` 次长帧 **100%（11/11）全部发生在 `dPipe > 0` 之后的 2–3 帧**！也就是说：**不解决运行期管线懒编译，只优化 shader/pass 预算永远无法清零旋转卡顿。**
+> 2. **`A9` 暴露切换档位的隐形炸弹**：虽然 `low` 档把旋转时的稳态 GPU 负载从 `18 ms` 级压到 `6.5–6.9 ms`，但全程 `pipesTotal` 飙到了 **`100` 条**，在切档瞬间（`t=16.03 s`）主线程同步阻塞 **`514.4 ms`**、随后出现 **`515.6 ms`** 大卡顿。原因是 [object-reflection.ts](file:///g:/DSHProject/ThreeJSInspire/src/sea/object-reflection.ts#L67) 在 `puff` 云朵可见性切换时直接 `dispose()` `puffMaterials`、切回 `high` 时整批重编译，叠加 [post.ts](file:///g:/DSHProject/ThreeJSInspire/src/post.ts#L371-L373) 切换 `withDof / withoutDof` 图。
+
+---
+
+## 4. 按实测收益与改动风险排序的优化方案
+
+### P0-1：彻底消除飞行期管线懒编译（预期消灭 ~70–100% 非超载突刺）
+
+- **实测依据**：`A5-no-post` 11/11 长帧全部紧随 `dPipe > 0`；`S1-rot` 10/13 长帧紧随 `dPipe > 0`；`A9` 切档爆出 100 条管线与 515.6 ms 冻结。
+- **问题位置与改造方案**：
+  1. **岛屿远树与反射代理改用固定容量 `InstancedBufferGeometry`（对标草地已验证方案）**：
+     - 位置：[archipelago.ts](file:///g:/DSHProject/ThreeJSInspire/src/land/archipelago.ts#L211-L222)。
+     - 方案：参考 [vegetation.ts](file:///g:/DSHProject/ThreeJSInspire/src/land/vegetation.ts#L274-L288) 的做法，将 `farTrees` 与 `proxyTrees` 从随岛屿树数量变化的 `THREE.InstancedMesh` 改为共享同一个显式实例属性布局的 `THREE.InstancedBufferGeometry`（配合 `instanceCount` 裁剪），使全岛群远树与反射树永久只编译 **1 套** WebGPU 管线，不再每进视锥一座新岛就编译新管线。
+  2. **停止在显隐切换时销毁 `puffMaterials`**：
+     - 位置：[object-reflection.ts](file:///g:/DSHProject/ThreeJSInspire/src/sea/object-reflection.ts#L67-L92)。
+     - 方案：当 `source` 暂时不可见（例如 `setQuality(false)` 隐藏一半 puff 云，或超出裁剪）时，只将反射场景中的 `clone.visible = false` 并保留 `puffMaterials` 与 `pairs` 缓存（仅在 `dispose()` 销毁），彻底消除切档时整批销毁再重编译引发的 515 ms 卡顿。
+  3. **补齐启动阶段 `compileAsync` 预热覆盖面**：
+     - 位置：[main.ts](file:///g:/DSHProject/ThreeJSInspire/src/main.ts#L442)、[main.ts](file:///g:/DSHProject/ThreeJSInspire/src/main.ts#L949-L966)、[feel.ts](file:///g:/DSHProject/ThreeJSInspire/src/feel.ts#L900-L905)。
+     - 方案：加载遮罩未隐藏前，临时将 `bay-boathouse` 两级 LOD、灯塔光束、碎屑粒子（`island-leaves-and-sand`）、碎片标记及首帧即克隆好（而非首次掠水才 `.clone()` + `needsUpdate=true`）的 `splashFrames` 贴图全部纳入预热渲染一次；同时在 `initPost` 阶段一并预热 `withDof` 与 `withoutDof` 两条管线。
+- **改动风险与验收**：低风险（草地同款方案已在生产运行）；验收指标为 `S1-rot` 与 `S3-low` 45 s 飞行窗口内 **`pipesTotal` 降至 0–1**，`A9` 切档无 `>50 ms` `longtask`。
+
+### P0-2：降低高分屏后处理常驻基线（预期 `gpuP50` 降 ~7–18 ms、`gpuP95` 降 ~25–35 ms）
+
+- **实测依据**：`A4-no-dof` 将 `gpuP95` 从 `51.1–62.0 ms` 降至 `35.3 ms`；`A5-no-post` 进一步将 `gpuP50` 压至 `10.1 ms`、`gpuP95` 压至 `20.8 ms`。
+- **问题位置与改造方案**：
+  1. **高档 Bloom 恢复半分辨率**：[post.ts](file:///g:/DSHProject/ThreeJSInspire/src/post.ts#L318) 目前硬覆盖 `glow.setResolutionScale(1)`（`840×1495` 跑全套 mip 降采样/升采样），改为 `0.5`（像素数降为 `1/4`）对软光晕几乎无肉眼损失。
+  2. **评估高档默认关 DOF 或允许半分辨率模糊**：[post.ts](file:///g:/DSHProject/ThreeJSInspire/src/post.ts#L117-L136) 中 `POST_HIGH` 默认 `dof: true`，在高分屏上 `DepthOfFieldNode` 跑 CoC + 双半分辨率模糊 + 合成独占 ~16–27 ms 尾延迟；建议将 `POST_HIGH` 默认改为 `dof: false`（保留 `?postfx=sunset` 或可选项给旗舰桌面端），或仅在远景不糊的前提下保留 Bloom + SMAA。
+- **改动风险与验收**：极低风险（已有现成 `noDof` 预设）；验收指标为 `S1-rot` 下 `gpuP50 <= 14 ms`、`gpuP95 <= 25 ms`，视觉上目检太阳光晕与飞机边缘锐度。
+
+### P1-1：治理镜像反射的体积云重绘与旋转掉帧正反馈
+
+- **实测依据**：阶段一 64/64 条 `>50 ms` 长帧全部伴随 `dObjRefl=1`，在 `S1-rot` `i=1195..1200` 簇内因 `angleTo >= 0.06` 门控击穿引发连续每帧强制反射。
+- **问题位置与改造方案**：
+  1. **反射 pass 内降级或剔除体积云**：[object-reflection.ts](file:///g:/DSHProject/ThreeJSInspire/src/sea/object-reflection.ts#L11)、[object-reflection.ts](file:///g:/DSHProject/ThreeJSInspire/src/sea/object-reflection.ts#L76-L92) 当前让 25 朵 64 步体积云在 `288×512` 反射图里再跑一遍完整 3D raymarch。可通过独立的反射 uniform 将反射 pass 中的体积云步数压到 `16–20` 步（或直接用低成本网格近似/由 `cloudReflection` 承担云倒影，镜像反射只保留岛屿 + 飞机）。
+  2. **修复 `angleTo < 0.06` 正反馈锁死**：[object-reflection.ts](file:///g:/DSHProject/ThreeJSInspire/src/sea/object-reflection.ts#L59-L60) 将强制跳过频率节流的条件收紧或取消 `angleTo` 击穿（仅保留时间节流 `highHz: 15–20` + 相机瞬移距离 `distanceTo < 60`），确保越卡的时候**越不会退化成 60 Hz 全速重拍**。
+- **改动风险与验收**：中低风险；视觉需对比水面云/岛倒影在水波扰动下的连续性，验收 `S1-rot` 掉帧簇内不再出现连续 `dObjRefl=1`。
+
+### P1-2：收敛体积云 raymarch 步数与烘焙远树采样成本
+
+- **实测依据**：`A3-puff-legacy` 降 `gpuP95` ~10–21 ms；`A8b-tree-original` 降 `gpuP95` ~10–21 ms。
+- **问题位置与改造方案**：
+  1. **体积云按距离 LOD 降步数**：[puff-volume.ts](file:///g:/DSHProject/ThreeJSInspire/src/puff-volume.ts#L11)、[puff-volume.ts](file:///g:/DSHProject/ThreeJSInspire/src/puff-volume.ts#L152) 目前 25 朵云无论远近一律跑 `64` 步；改为根据相机到包围盒距离 `dist` 在着色器或 per-cloud uniform 里动态分档（如 `<400 m` 用 48 步、`400–900 m` 用 32 步、`>900 m` 用 20 步），减少旋转镜头扫过远方云堆时的无意义 overdraw。
+  2. **烘焙远树远距降采样**：[baked-trees.ts](file:///g:/DSHProject/ThreeJSInspire/src/land/baked-trees.ts#L105-L133) 在 `distance > 900 m` 时跳过仰角/方位 4 视图双线性插值，回落为单次图集采样。
+
+### P1-3：解决剧情天色过渡（`S4-tod`）重烘掉帧灾难
+
+- **实测依据**：`S4-tod` 帧率跌至 `46.5 fps`，`gpuP50` 飙到 `61.9 ms`，`>100 ms` 达 `9` 次（最长 `212.4 ms`）。
+- **问题位置与改造方案**：
+  1. **按需单张发布取代每周期全量整拷**：[bg-cumulus.ts](file:///g:/DSHProject/ThreeJSInspire/src/bg-cumulus.ts#L471-L474)、[bg-cumulus.ts](file:///g:/DSHProject/ThreeJSInspire/src/bg-cumulus.ts#L1125) 目前 `stale === 0` 时调用 `publish()` 一次性 `copyTextureToTexture` 全部 `7–9` 张 `1024²` HalfFloat tile；改为仅当某张 tile 的 8 条带刚全部烘完时拷贝**那 1 张** tile，分摊复制峰值。
+  2. **限流过渡期的重烘频率**：[story-controller.ts](file:///g:/DSHProject/ThreeJSInspire/src/story/story-controller.ts#L106-L114) 对 `setSkyHours` / `setSkyPatch` 设最小角度/色彩步进阈值（如太阳角变化 ≥ `0.25°` 才触发重烘）或将 `bg-cumulus` 默认 tile 分辨率从 `1024` 调整为 `512–768`（[bg-cumulus.ts](file:///g:/DSHProject/ThreeJSInspire/src/bg-cumulus.ts#L62)、[qa.ts](file:///g:/DSHProject/ThreeJSInspire/src/qa.ts#L96)）。
+
+### P2：海面 FFT 队列开销、`?sea=0` 口径与降档器盲区修复
+
+- **问题位置与改造方案**：
+  1. **海面 FFT 减负（注意 WebGPU 约束）**：[fft-gpu.ts](file:///g:/DSHProject/ThreeJSInspire/src/sea/fft-gpu.ts#L407-L448) 每级联 20 次 `renderer.compute()` + 4 次 `RGBA32F` mipmap 复制。**WebGPU 规范限制**：同一 `GPUComputePassEncoder` 内同一 `StorageTexture` 不能既当只读绑定又当可写绑定（ping-pong 依赖 barrier），因此不能简单把 20 次 compute 硬塞进单个 pass；合法优化路径为：① high 档 `C1` 级联改隔帧更新（`src/sea/material.ts:959`）；② 或将 `outHeight/outChop/outSlope/outJac` 及 `sampled*` 从 `RGBA32F` 评估降为 `HalfFloatType` 减半 mipmap 带宽；③ 长期可将 8 次 x-stage + 8 次 y-stage 改为基于 workgroup shared memory（`var<workgroup>`）的 2-pass 行/列 FFT，把 40 次 compute 压到 6 次。
+  2. **修复 `?sea=0` 口径陷阱**：[material.ts](file:///g:/DSHProject/ThreeJSInspire/src/sea/material.ts#L957-L960) 在 `meshes.every(m => !m.visible)` 时跳过 `handles[0/1].compute(t)`，不再虚耗 GPU。
+  3. **修复 `FrameGovernor` 间歇卡顿不降档盲区**：[world.ts](file:///g:/DSHProject/ThreeJSInspire/src/world.ts#L83-L128) 把「连续 60 帧 >24 ms」改为「最近 120 帧滑动窗口内 >22 ms 占比 ≥ 35%」，避免类似 `S4-tod`（46.5 fps）或 30/60 交替抖动时因偶发一帧 `16.7 ms` 清零计数器而永不触发保护。
+
+---
+
+## 5. 「一改一测」推荐落地顺序与复现命令
+
+为防止多处修改叠加后无法归因，建议严格按 **P0-1 → P0-2 → P1-1 → P1-2 → P1-3 → P2** 逐项推进，每改一项执行一次全量回归：
+
+```powershell
+# 1) 每次修改后先通过单测与生产构建
+npm test
+npm run build
+
+# 2) 重跑同一套旋转与全元素实测套件（需独占 GPU）
+node artifacts\stutter-2026-12-05\measure-rotation.mjs --stage 1
+node artifacts\stutter-2026-12-05\measure-rotation.mjs --stage 2
+```
+
+**阶段验收门禁（目标值）**：
+- 完成 **P0-1** 后：`S1-rot` / `S3-low` / `A5` 飞行期 `pipesTotal` 降为 `0–1`，`A9` 切档无 `>50 ms` `longtask`。
+- 完成 **P0-2 + P1-1** 后：`S1-rot`（`840×1495 @ 1.5x` 持续旋转）`fps >= 59.0`、`gpuP50 <= 14 ms`、`gpuP95 <= 24 ms`、`>50 ms` 趋近 `0`。
+- 完成 **P1-3** 后：`S4-tod`（剧情天色过渡）`fps >= 57.0`、`gpuP50 <= 18 ms`。
+
+---
+
+## 6. 第一波（P0-1）实施与实测验收结果（2026-12-05）
+
+### 实际落地改动
+
+1. **流式岛树共享管线**：将 [archipelago.ts](file:///g:/DSHProject/ThreeJSInspire/src/land/archipelago.ts) 中每座岛的 `farTrees` / `proxyTrees` 从每岛独立 `InstancedMesh` 改为 `InstancedBufferGeometry` + 显式 `InstancedInterleavedBuffer`（`treeMatrix0..3` 与 `treeParams`），并在 [baked-trees.ts](file:///g:/DSHProject/ThreeJSInspire/src/land/baked-trees.ts) 的 `oakBillboard`、`distant`（克隆 `nearMaterial` 之后）与 `reflectedTrees` 上共享实例变换矩阵；同时在 `evict()` 中卸载共享顶点属性后再 `dispose()`，防止销毁全局 `crown` / `reflectionCrown` 缓冲。
+2. **水面倒影缓存复用**：修改 [object-reflection.ts](file:///g:/DSHProject/ThreeJSInspire/src/sea/object-reflection.ts)，当 `source` 仍在 `scene` 内仅临时隐藏（如 `setQuality(false)` 隐藏一半云朵）时只将克隆设为 `clone.visible = false`，不再每切档销毁重建 `puffMaterials`，仅在真正移出 `scene` 或 `dispose()` 时释放；同步更新 [object-reflection.test.ts](file:///g:/DSHProject/ThreeJSInspire/src/sea/object-reflection.test.ts)。
+3. **单管线后处理与全要素启动预热**：
+   - [post.ts](file:///g:/DSHProject/ThreeJSInspire/src/post.ts)：改为单 `RenderPipeline` + 单 `SMAANode` + 独立 `glowHigh`/`glowLow`（通过 `uniform` `select(lit, dofNode)` 切换，保证 `scenePass` 与 `BloomNode` 始终在同一 `RTTNode` renderer state 下执行），并通过 `updateBefore` 门控停用未选中分支的 GPU pass，避免切档触发 `pipeline.needsUpdate` 与 `BloomNode` 纹理重建。
+   - [feel.ts](file:///g:/DSHProject/ThreeJSInspire/src/feel.ts)：`splashAtlas` 加载完成回调即预建 8 份 `splashFrames` 贴图切片。
+   - [archipelago.ts](file:///g:/DSHProject/ThreeJSInspire/src/land/archipelago.ts)、[vegetation-particles.ts](file:///g:/DSHProject/ThreeJSInspire/src/land/vegetation-particles.ts)、[vegetation.ts](file:///g:/DSHProject/ThreeJSInspire/src/land/vegetation.ts)、[fragment-marker.ts](file:///g:/DSHProject/ThreeJSInspire/src/story/fragment-marker.ts)、[story-controller.ts](file:///g:/DSHProject/ThreeJSInspire/src/story/story-controller.ts)、[main.ts](file:///g:/DSHProject/ThreeJSInspire/src/main.ts)：在 `#flight-loading` 隐藏前同步预热草丛、落叶沙尘碎片、碎片信标、`treePreview` 近树批次、`bay-boathouse` 双 LOD、灯塔光束与 3 类 `reflectedGround` 倒影几何形态（`data.proxy`、`harbourFar`、`towers.geometry`）。
+
+### 前后对比数据（`summary-wave1.json` vs `summary-stage1.json` / `summary-stage2.json`）
+
+| 场景 | 指标对比（改前 → 改后） | `fps` | `dtP99` (ms) | `dtMax` (ms) | `>50 ms` | `>100 ms` | `nearPipe` | `pipesTotal` | `longtasks` / 最大阻塞 | `errors` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `S1-rot`（默认全要素+旋转） | 改前 → 改后 | 56.8 → **58.9** | 35.4 → **23.8** | 132.2 → **77.0** | 13 → **4** | 3 → **0** | 5 → **0** | 15 → **1** | 0 → **0** | **0** |
+| `S3-low`（低空掠海+旋转） | 改前 → 改后 | 58.2 → **58.8** | 25.2 → **23.5** | 169.5 → **88.2** | 14 → **4** | 6 → **0** | 4 → **0** | 13 → **0** | 1 (54 ms) → **0** | **0** |
+| `A9-toggle-rot`（高低档切换×3+旋转） | 改前 → 改后 | 57.9 → **59.5** | 33.1 → **21.3** | 515.6 → **56.3** | 39 → **3** | 8 → **0** | 31 → **0** | 100 → **2** | 6 (max 515 ms) → **0** | **0** |
+| `W1-tree-original`（15s 回归） | 改后 | **59.2** | **18.9** | **70.8** | **2** | **0** | **0** | **1** | **0** | **0** |
+| `W1-tree-coastal`（15s 回归） | 改后 | **59.2** | **21.2** | **70.1** | **3** | **0** | **0** | **1** | **0** | **0** |
+
+> 同步验证：`npm test`（97 文件 / 940 用例）与 `npm run build`（`tsc --noEmit && vite build`）全部通过。第一波验收门禁已达标。
