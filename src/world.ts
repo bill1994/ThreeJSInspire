@@ -163,6 +163,8 @@ interface PuffLike {
   setInterior?(inCloud01: number, cam: { x: number; y: number; z: number }): void;
   /** 轨道调色（day-night Task 5/7）。可选——旧句柄没有。 */
   setCloudPalette?(bands: readonly Vec3[], haze: Vec3): void;
+  /** 镜像 pass 的体积云步数上限（P1-1）。可选——legacy 档没有体积云。 */
+  readonly mirrorSteps?: { value: number } | null;
   dispose(): void;
 }
 
@@ -237,6 +239,10 @@ export async function initWorld(
     console.error('[world] puff clouds unavailable, sky only:', error);
     puffs = null;
   }
+  // 镜像 pass 的体积云预算（P1-1）：碎云在后建，海在前建，所以接线放在这里。
+  // legacy 档没有体积云（mirrorSteps=null），接进去等于关掉这个开关。
+  try { sea?.setPuffReflectionSteps(puffs?.mirrorSteps ?? null); }
+  catch (error) { console.warn('[world] mirror step budget unavailable:', error); }
 
   // 背景积云烘焙层（bg-cumulus Task 5）：cubemap 烘焙 raymarch，失败只丢这一层。
   // 色彩单源：首帧 FALLBACK 色由模块自持，正式 cloudBands 由 syncSun 单源灌。

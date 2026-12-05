@@ -12,9 +12,19 @@
  *   `renderOutput()` is the FXAA recipe — running the edge detector on already-encoded pixels
  *   softens every edge in the frame.
  *
- * There are two finished graphs, with and without depth of field. The low tier selects the
- * one without it: zeroing `bokehScale` only collapses the blur taps onto a single texel, the
- * CoC pass, both half-res blur passes and the composite all still run.
+ * Both tiers share ONE graph. Depth of field is the only optional step, and it is selected by a
+ * uniform rather than by swapping graphs: zeroing `bokehScale` only collapses the blur taps onto
+ * a single texel, the CoC pass, both half-res blur passes and the composite all still run, so the
+ * low tier has to leave the node out of the *evaluated* chain — but rebuilding the graph to do it
+ * makes `RenderPipeline` re-record the whole scene, which cost 515 ms the first time a rotation
+ * run crossed a tier boundary (stage-2 `A9`). The `dofEnabled` uniform picks `lit` (no DOF) or
+ * `dofNode` (the finished image) and the unselected branch's `updateBefore` is skipped, so no
+ * pass is paid for and nothing is recompiled.
+ *
+ * Bloom is one node at half resolution for both tiers (2026-12-05 P0-2). The old desktop branch
+ * sampled `840x1495` — the full drawing buffer — for every mip of the down/up chain, which was
+ * several ms of fill for a soft halo the eye cannot resolve; 0.5 puts it at a quarter of the
+ * pixels and, unlike two competing nodes, a tier switch never has to touch a render target.
  *
  * `pass()` with `samples: 0` because `antialias: true` is silently zeroed in WebGPU
  * compatibility mode (older Android), so SMAA does the anti-aliasing on every device.
@@ -119,7 +129,13 @@ export const POST_HIGH: PostFx = {
   bloomStrength: 0.7,
   bloomRadius: 0.6,
   bloomThreshold: 0.82,
-  dof: true,
+  // 2026-12-05 (wave 2, P0-2): the high tier no longer pays for DOF by default.
+  // Measured on the 840x1495 rotating-camera gate, halved bloom + the throttled
+  // reflection took gpu to 17.4/36.7 ms (p50/p95) but missed the 14/24 ms gate;
+  // dropping the DepthOfFieldNode alone landed 9.6/20.5 ms with fps 59.6 and one
+  // frame over 50 ms. `?dof=1` and the `sunset`/`crisp` presets still turn it on
+  // for a flagship desktop where the extra ~16 ms of tail latency is affordable.
+  dof: false,
   focusDistance: 34,
   focalLength: 420,
   bokehScale: 1.1,
@@ -136,7 +152,9 @@ export const POST_LOW: PostFx = {
 };
 
 /**
- * Free-play post presets (2026-11-13). `sunset` is POST_HIGH bit-for-bit.
+ * Free-play post presets (2026-11-13). `sunset` is POST_HIGH plus the DOF the high
+ * tier stopped paying for by default (2026-12-05 wave 2) — it stays the shipped
+ * sunset frame, so the preset keeps `dof: true` explicitly instead of inheriting.
  * Discipline travels with the presets, not just the numbers:
  * - threshold stays above the sky non-disc peak (see the budget table above),
  *   so only the sun disc blooms — verified in `sky-color-js.test.ts`;
@@ -145,8 +163,8 @@ export const POST_LOW: PostFx = {
  *   `presetUsesDof`), instead of zeroing `bokehScale` and paying for blur.
  */
 export const POST_PRESETS = {
-  /** Shipped sunset frame. */
-  sunset: POST_HIGH,
+  /** Shipped sunset frame: the flagship DOF look, opted into deliberately. */
+  sunset: { ...POST_HIGH, dof: true },
   /** Softer glow, tighter threshold — same graph, calmer highlights. */
   glowSoft: {
     ...POST_HIGH,
@@ -313,11 +331,10 @@ export async function initPost(
   const color = scenePass.getTextureNode('output'); // HalfFloat: >1 highlights survive for bloom
   const viewZ = scenePass.getViewZNode();
 
-  const glowHigh = bloom(color, fx.bloomStrength, fx.bloomRadius, fx.bloomThreshold);
-  // BloomNode ships at half resolution; the desktop tier claims full resolution back.
-  glowHigh.setResolutionScale(1);
-  const glowLow = bloom(color, fx.bloomStrength, fx.bloomRadius, fx.bloomThreshold);
-  glowLow.setResolutionScale(0.5);
+  const glow = bloom(color, fx.bloomStrength, fx.bloomRadius, fx.bloomThreshold);
+  // Half resolution for both tiers — see the module comment. One node, fixed scale: no tier
+  // switch touches it, so `scenePass` and `BloomNode` stay on the same RTTNode renderer state.
+  glow.setResolutionScale(0.5);
   const dive = uniform(0);
   const p = uv();
   const ray = p.sub(vec2(.5,.51));
@@ -341,14 +358,11 @@ export async function initPost(
     return result;
   })();
   let runDof = presetUsesDof(fx);
-  let runHighBloom = true;
   let warmingAll = false;
   const dofEnabled = uniform(runDof ? 1 : 0);
-  const highBloomEnabled = uniform(1);
 
-  const activeGlow = highBloomEnabled.greaterThan(0.5).select(glowHigh, glowLow);
-  const lit = color.add(activeGlow);
-  const litDive = streaked.add(activeGlow); // ⚠️ bloom() is only the glow
+  const lit = color.add(glow);
+  const litDive = streaked.add(glow); // ⚠️ bloom() is only the glow
 
   // Uniforms, not constants: focus follows the aircraft and quality switching retunes these
   // without rebuilding the node graph.
@@ -372,16 +386,6 @@ export async function initPost(
     if (!warmingAll && !runDof) return;
     return origDofUpdate(frame);
   };
-  const origGlowHighUpdate = (glowHigh as any).updateBefore.bind(glowHigh);
-  (glowHigh as any).updateBefore = (frame: any) => {
-    if (!warmingAll && !runHighBloom) return;
-    return origGlowHighUpdate(frame);
-  };
-  const origGlowLowUpdate = (glowLow as any).updateBefore.bind(glowLow);
-  (glowLow as any).updateBefore = (frame: any) => {
-    if (!warmingAll && runHighBloom) return;
-    return origGlowLowUpdate(frame);
-  };
 
   pipeline.outputNode = antialiased;
   pipeline.needsUpdate = true;
@@ -395,12 +399,9 @@ export async function initPost(
   const applyFx = (next: PostFx): void => {
     fx = next;
     // `bloom: false` collapses to strength 0: BloomNode has no enable flag.
-    const bloomStrength = next.bloom ? next.bloomStrength : 0;
-    for (const g of [glowHigh, glowLow]) {
-      g.strength.value = bloomStrength;
-      g.radius.value = next.bloomRadius;
-      g.threshold.value = next.bloomThreshold;
-    }
+    glow.strength.value = next.bloom ? next.bloomStrength : 0;
+    glow.radius.value = next.bloomRadius;
+    glow.threshold.value = next.bloomThreshold;
     focus.value = next.focusDistance;
     focal.value = next.focalLength;
     bokeh.value = next.bokehScale;
@@ -441,8 +442,6 @@ export async function initPost(
       focus.value = next.focusDistance;
     },
     setQuality(high: boolean): void {
-      runHighBloom = high;
-      highBloomEnabled.value = high ? 1 : 0;
       applyFx(clampFx(high ? POST_HIGH : POST_LOW));
     },
     setFx(partial: Partial<PostFx>): void {
@@ -451,8 +450,7 @@ export async function initPost(
     dispose(): void {
       // `RenderPipeline.dispose()` frees only its quad material; every node owns render targets.
       scenePass.dispose();
-      glowHigh.dispose();
-      glowLow.dispose();
+      glow.dispose();
       dofNode.dispose();
       antialiased.dispose();
       pipeline.dispose();

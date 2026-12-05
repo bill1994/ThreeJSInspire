@@ -88,6 +88,11 @@ export interface PuffHandle {
   update(t: number, sunDir: THREE.Vector3): void;
   setQuality(high: boolean): void;
   /**
+   * 水面倒影 pass 的体积云 raymarch 上限 uniform（P1-1）。镜像贴图渲染前由
+   * `object-reflection` 压低、渲染后还原；`legacy` 档没有体积云，给 null。
+   */
+  readonly mirrorSteps: { value: number } | null;
+  /**
    * 灌轨道调色（day-night Task 5）：四档带色 + 空气透视雾色，线性 RGB。
    * uniform 建一次、这里原地写值 —— 不重建材质，所有云同时换色。
    * 参考档值 = `palettes.PUFF_BAND_COLORS` / `SKY_PALETTE.horizon` 的线性解码。
@@ -478,6 +483,12 @@ export async function initPuffClouds(
         child.visible = high || i % 2 === 0;
       });
     },
+    /**
+     * 水面倒影的 raymarch 上限（P1-1）：镜像 pass 把每朵云重画进 288×512 的反射贴图，
+     * 之后海面还要糊一遍再上色，不需要主视图那个步数。`legacy` 档没有体积云，给 null。
+     * 由 `world.ts` 接到 `sea.setPuffReflectionSteps`。
+     */
+    mirrorSteps: volume?.mirrorSteps ?? null,
     dispose(): void {
       if (disposed) return;
       disposed = true;

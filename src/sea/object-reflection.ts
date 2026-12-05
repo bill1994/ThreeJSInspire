@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 
-export const OBJECT_REFLECTION = { highSize: 512, lowSize: 256, highHz: 30, lowHz: 15 } as const;
+export const OBJECT_REFLECTION = {
+  highSize: 512,
+  lowSize: 256,
+  /** Capture ceiling, Hz. The mirror image is then blurred by the sea, so it does not need 60. */
+  highHz: 20,
+  lowHz: 15,
+  /** Raymarch steps the clouds are allowed while painting this capture — see `setPuffReflectionSteps`. */
+  mirrorSteps: 18,
+} as const;
 
 /** Future terrain opts in with root.userData.waterReflect = true. Never include
  * the water, background shell, post effects or the reflection itself. */
@@ -53,7 +61,9 @@ export async function initObjectReflection(renderer: any) {
   const pairs=new Map<THREE.Object3D,THREE.Object3D>(), size=new THREE.Vector2(), clear=new THREE.Color();
   const puffMaterials=new Map<THREE.Object3D,THREE.Material>();
   let high=true, previous=-Infinity, captures=0;
-  const previousEye=new THREE.Vector3(Infinity,0,0), previousRotation=new THREE.Quaternion();
+  const previousEye=new THREE.Vector3(Infinity,0,0);
+  /** Cloud raymarch cap owned by the puff factory; null until `setPuffReflectionSteps` wires it. */
+  let mirrorSteps: { value: number } | null = null;
   return {
     texture:target.texture,matrix,enabled,strength,puffSoftness,
     attach(root: THREE.Group){group.add(root);previous=-Infinity;},
@@ -62,11 +72,23 @@ export async function initObjectReflection(renderer: any) {
     setQuality(value:boolean){if(high!==value)previous=-Infinity;high=value;},
     setEnabled(value:boolean){strength.value=value?1:0;if(value)previous=-Infinity;else enabled.value=0;},
     setPuffSoftness(value:boolean){puffSoftness.value=value?1:0;previous=-Infinity;},
+    /**
+     * The mirror re-marches every puff cloud into a 288x512 target that the sea then blurs and
+     * tints, so it does not need the full integration the main view pays for. The uniform lives
+     * in the puff graph (`createPuffVolumeFactory`), because the reflection material wraps a
+     * clone of that graph's fragment node — a second graph here would be a second pipeline.
+     * 64 means "no cap"; this drops it for the duration of the capture and restores it after.
+     */
+    setPuffReflectionSteps(cap: { value: number } | null){mirrorSteps=cap;},
     update(scene:THREE.Scene,view:THREE.PerspectiveCamera,time:number,force=false) {
       if(!renderer || strength.value===0 || view.position.y<=0.1){enabled.value=0;return;}
       const hz=high?OBJECT_REFLECTION.highHz:OBJECT_REFLECTION.lowHz;
-      if(!force && enabled.value && time>=previous && time-previous<1/hz-1e-6 && previousEye.distanceTo(view.position)<20
-        && previousRotation.angleTo(view.quaternion)<.06) return;
+      // Time only. The old `angleTo < .06` escape hatch was a positive feedback loop: a frame that
+      // overran the interval also rotated further, so it always forced a capture, which cost the
+      // next frame its interval too — the mirror redrew at 60 Hz exactly when the GPU could least
+      // afford it (stage-1: 64/64 long frames carried dObjRefl=1). A camera teleport still
+      // refreshes immediately; a dropped frame now simply waits for the next slot.
+      if(!force && enabled.value && time>=previous && time-previous<1/hz-1e-6 && previousEye.distanceTo(view.position)<60) return;
       mirrorWaterCamera(view,camera);
       renderer.getDrawingBufferSize(size);
       const scale=Math.min(.5,(high?OBJECT_REFLECTION.highSize:OBJECT_REFLECTION.lowSize)/Math.max(size.x,size.y));
@@ -121,12 +143,17 @@ export async function initObjectReflection(renderer: any) {
       const oldTarget=renderer.getRenderTarget(), face=renderer.getActiveCubeFace(), mip=renderer.getActiveMipmapLevel();
       const mrt=renderer.getMRT(), auto=renderer.autoClear, alpha=renderer.getClearAlpha(), xr=renderer.xr.enabled;
       renderer.getClearColor(clear);
+      const cap=mirrorSteps, capBefore=cap?cap.value:0;
       try {
         renderer.xr.enabled=false;renderer.autoClear=true;renderer.setMRT(null);renderer.setClearColor(0,0);renderer.setRenderTarget(target);
+        // Cheap clouds for the mirror only: the uniform is read at submit time, so the value is
+        // back to the full budget before the main view renders this frame.
+        if(cap)cap.value=OBJECT_REFLECTION.mirrorSteps;
         renderer.render(capture,camera);
         matrix.value.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-        enabled.value=1;previous=time;captures++;previousEye.copy(view.position);previousRotation.copy(view.quaternion);
+        enabled.value=1;previous=time;captures++;previousEye.copy(view.position);
       } finally {
+        if(cap)cap.value=capBefore;
         renderer.setRenderTarget(oldTarget,face,mip);renderer.setMRT(mrt);renderer.setClearColor(clear,alpha);renderer.autoClear=auto;renderer.xr.enabled=xr;
       }
     },

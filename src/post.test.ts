@@ -11,8 +11,11 @@ import {
 } from './post';
 
 describe('post presets', () => {
-  it('drops depth of field and keeps bloom in the low preset', () => {
-    expect(POST_HIGH.dof).toBe(true);
+  it('keeps bloom in both presets and only the flagship look carries DOF', () => {
+    // 2026-12-05 wave 2: the high tier measured 9.6/20.5 ms (gpu p50/p95) with the
+    // DepthOfFieldNode out of the graph versus 17.4/36.7 ms with it, so DOF is now an
+    // opt-in look (`?dof=1`, the sunset/crisp presets) rather than a default.
+    expect(POST_HIGH.dof).toBe(false);
     expect(POST_LOW.dof).toBe(false);
     expect(POST_LOW.bloom).toBe(true);
   });
@@ -30,9 +33,10 @@ describe('presetUsesDof', () => {
     // bokehScale 0 collapses every tap onto one texel: the blur disappears while the CoC pass,
     // both half-res blur passes and the composite are still paid for every frame. The low tier
     // has to leave the node out of the graph, not merely zero its scale.
-    expect(presetUsesDof(POST_HIGH)).toBe(true);
+    expect(presetUsesDof(POST_HIGH)).toBe(false);
+    expect(presetUsesDof({ ...POST_HIGH, dof: true })).toBe(true);
     expect(presetUsesDof(POST_LOW)).toBe(false);
-    expect(presetUsesDof({ ...POST_HIGH, bokehScale: 0 })).toBe(false);
+    expect(presetUsesDof({ ...POST_HIGH, dof: true, bokehScale: 0 })).toBe(false);
   });
 });
 

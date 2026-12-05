@@ -9,6 +9,15 @@ import { PAINT_CONSTANTS as PAINT, mapPalette, paintMixJs } from './bg-cumulus-p
 
 export const PUFF_VOLUME = {
   envelope: 1.15, resolution: 48, stepsHigh: 64, stepsLow: 40,
+  // Range tiers (2026-12-05 P1-2). Every cloud ran the same 64 steps whether it filled the frame
+  // or was a thumbnail: the march length grows with range while the crown shrinks on screen, so
+  // far clouds were paying more per pixel for less silhouette. Tiers only ever cap the quality
+  // count, never raise it. `dt` is re-derived from the capped count, so total optical thickness
+  // stays step-independent (see puff-volume.test.ts).
+  stepsNear: 48, stepsMid: 32, stepsFar: 20, nearMetres: 400, midMetres: 900,
+  // Mirror capture (P1-1): the water reflection re-marches every cloud into a 288x512 target that
+  // the sea then blurs and tints. `object-reflection` drops the cap for that one render.
+  stepsMirror: 18,
   feather: 0.055,
   extinction: 0.13, exteriorExtinction: 0.42,
   // Art-directed palette tint, separate from opacity: approximate the warmth of the distant bg clouds.
@@ -97,10 +106,15 @@ export async function createPuffVolumeFactory(bands: any[], haze: any, sun: any,
   const T: any = await import('three/tsl');
   const { MeshBasicNodeMaterial } = await import('three/webgpu');
   const steps = T.uniform(PUFF_VOLUME.stepsHigh);
+  // A cap, not a count: `object-reflection` lowers it for the mirror capture and restores it in
+  // the same frame. Default = the high count, i.e. no cap at all.
+  const mirrorCap = T.uniform(PUFF_VOLUME.stepsHigh);
   const depth = T.viewportDepthTexture();
   const resources: THREE.Data3DTexture[] = [];
   return {
     envelope: PUFF_VOLUME.envelope,
+    /** Handed to the sea's object reflection so the mirror can march fewer steps. */
+    mirrorSteps: mirrorCap,
     setQuality(high: boolean) { steps.value = high ? PUFF_VOLUME.stepsHigh : PUFF_VOLUME.stepsLow; },
     dispose() { for (const texture of resources) texture.dispose(); },
     create(source: THREE.BufferGeometry, edgeFade: any) {
@@ -142,14 +156,21 @@ export async function createPuffVolumeFactory(bands: any[], haze: any, sun: any,
         const sceneZ = T.perspectiveDepthToViewZ(depth, T.cameraNear, T.cameraFar).negate();
         const sceneT = sceneZ.div(T.max(viewDir.z.negate(), .0001)).div(worldPerLocal);
         const end = T.min(T.min(hi.x, T.min(hi.y,hi.z)), sceneT).toVar();
-        const dt = T.max(end.sub(start),0).div(steps).toVar();
+        // Range tier, then the quality count and the mirror cap on top: min() only, so a tier can
+        // never outspend what the quality setting paid for.
+        const range = T.length(origin).mul(worldPerLocal).toVar();
+        const tier = range.lessThan(PUFF_VOLUME.nearMetres)
+          .select(T.float(PUFF_VOLUME.stepsNear),
+            range.lessThan(PUFF_VOLUME.midMetres).select(T.float(PUFF_VOLUME.stepsMid), T.float(PUFF_VOLUME.stepsFar)));
+        const limit = T.min(T.min(steps, mirrorCap), tier).toVar();
+        const dt = T.max(end.sub(start),0).div(limit).toVar();
         const sunLocal = T.normalize(T.modelWorldMatrixInverse.mul(T.vec4(sun,0)).xyz).toVar();
         const cameraDensity = T.texture3D(texture,origin.div(sizeN).add(.5)).level(0).a.toVar();
         const extinction = T.mix(PUFF_VOLUME.exteriorExtinction,PUFF_VOLUME.extinction,cameraDensity).toVar();
         const normalSum = T.vec3(0).toVar(), positionSum = T.vec3(0).toVar();
         const colour = T.vec3(0).toVar(), alpha = T.float(0).toVar();
         T.If(end.greaterThan(start), () => {
-          T.Loop({ start: 0, end: steps, type: 'int' }, ({ i }: any) => {
+          T.Loop({ start: 0, end: limit, type: 'int' }, ({ i }: any) => {
             const p = origin.add(rd.mul(start.add(T.float(i).add(.5).mul(dt)))).toVar();
             const voxel = T.texture3D(texture, p.div(sizeN).add(.5)).level(0).toVar();
             T.If(voxel.a.greaterThan(.002), () => {

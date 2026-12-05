@@ -119,6 +119,11 @@ export interface SeaOcean {
   attachLandReflection(root: THREE.Group): void;
   setObjectReflection(on: boolean): void;
   setPuffReflectionSoft(on: boolean): void;
+  /**
+   * 镜像 pass 的体积云步数上限（P1-1）：`world.ts` 把体积云 factory 的 uniform 接进来，
+   * 反射渲染前压低、渲染后还原。null = 没有体积云（legacy 档）。
+   */
+  setPuffReflectionSteps(cap: { value: number } | null): void;
   updateObjectReflection(scene: THREE.Scene, camera: THREE.PerspectiveCamera, time: number, force?: boolean): void;
   readonly objectReflectionCaptures: number;
   readonly objectReflectionResolution: number[];
@@ -1020,6 +1025,7 @@ export async function initSea(
       }
     },
     setPuffReflectionSoft(on: boolean): void { objectReflection.setPuffSoftness(on); },
+    setPuffReflectionSteps(cap: { value: number } | null): void { objectReflection.setPuffReflectionSteps(cap); },
     attachLandReflection(root: THREE.Group) { objectReflection.attach(root); },
     setObjectReflection(on: boolean): void { objectReflection.setEnabled(on); },
     updateObjectReflection(scene: THREE.Scene, camera: THREE.PerspectiveCamera, time: number, force?: boolean): void {
