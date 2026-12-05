@@ -306,3 +306,34 @@ npm run build
 # 采集器就位后：只复跑 S4-tod，不覆盖已验收波次
 node artifacts/stutter-2026-12-05/measure-rotation.mjs --stage wave3 --only S4-tod --out summary-wave3.json
 ```
+
+---
+
+## 9. 第四波（P2：FFT 队列、`?sea=0` 口径、降档器盲区）实施结果（2026-12-05，代码 + 单测已过）
+
+### 实际落地改动
+
+1. **`?sea=0` 停掉 FFT 派发**（P2-2，`src/sea/material.ts`）：闭包内新增 `visible` 标志，`update()` 的 dispatch 由 `if (renderer)` 改为 `if (renderer && visible)`，`setVisible()` 同步写标志。`compute(t)` 是无状态的绝对时间实现（kernel 链每帧从 spectrum + `timeU` 重算，`fft-gpu.ts:444-448`），跳过帧只损新鲜度、不损正确性，重新显示时下一帧立即追上。此前 `?sea=0` 只藏 mesh，两条级联照跑 2×20 次 `renderer.compute()` + 8 次 RGBA32F mip 拷贝——A/B 抓「无海」帧等于为看不见的海付全价。
+2. **C1 级联隔帧更新**（P2-1 方案 ①，`src/sea/material.ts`）：新增 `export const C1_UPDATE_STRIDE = 2`，高档下 `handles[1].compute(t)` 只在偶数帧派发（`c1Tick++ % C1_UPDATE_STRIDE === 0`）。C1 只喂亚米级 chop / jacobian，60 Hz 下晚一帧不可见；跳帧无累积误差。
+   - **没选方案 ②（RGBA32F → HalfFloat）**：`outHeight/outChop/outSlope/outJac` 与四张 `sampled*` 的精度契约绑着浪高刻度（米）与 4 m 细节层，量化误差会在近岸白沫与法线斜率上露馅，收益（mip 带宽）与风险不成正比。
+   - **也没选方案 ③（workgroup shared-memory 2-pass FFT）**：那是重写级改动，留作长期项。
+   - A/B 时把 `C1_UPDATE_STRIDE` 改回 1 即可恢复逐帧 C1。
+3. **降档器加滑动窗口**（P2-3，`src/world.ts`）：`FrameGovernor` 增加 120 帧环形窗口（`SLOW_WINDOW_FRAMES`），`SLOW_RATIO_MS = 22`、`SLOW_RATIO = 0.35`；**两条触发并存**——原有「连续 60 帧 > 24 ms」保留为快速通道，新增「窗口填满且 > 22 ms 占比 ≥ 35%」。这解决的是旧规则的盲区：30/60 交替时每个 16.7 ms 帧都会把 `slowRun` 清零，45 Hz 稳态（22.2 ms）又够不到 24 ms 阈值，于是永远不降档。`dt = 0`（暂停 / 标签恢复）既不进窗口也不重置 run。
+
+### 验证（本机）
+
+- `npx tsc --noEmit` 0；`npx vitest run` **97 文件 / 950 用例全绿**（新增 5 条）；`npx vite build` 通过。
+- 新增测试：30/60 交替 120 帧 → `slowFrames` 停在 0 而 `degraded` 翻真；稳态 60 Hz 三个窗口不降档；45 Hz 稳态（22.2 ms，低于连续阈值）靠窗口降档；外加两条源码钉（`if (renderer && visible)`/`visible = v` 与 `C1_UPDATE_STRIDE = 2`）防止回退。
+- **live 门禁与第三波同样欠账**：本机无采集器。P2-1/P2-2 的收益需 `S1-rot` 与 `?sea=0` 的 `A5` 复跑才能量化，别把单测当实测。
+
+### 风险（如实记录）
+
+- **C1 隔帧**：chop 场晚一帧。静止与巡航无差；高速掠海时细碎白沫的相位差理论上可见。若复测出现「浪花发涩/抖」，把 `C1_UPDATE_STRIDE` 改 1。
+- **窗口降档更早**：45–54 fps 的机器会比以前更早降到低档——这是保护本意，但属于观感变化。若主人认为低档掉得太早，把 `SLOW_RATIO_MS` 提到 24（只抓真尖峰）或 `SLOW_RATIO` 提到 0.5。
+
+```powershell
+npm test
+npm run build
+# 采集器就位后：旋转 / ?sea=0 A5 两场景复跑
+node artifacts/stutter-2026-12-05/measure-rotation.mjs --stage wave4 --only S1-rot,A5 --out summary-wave4.json
+```
