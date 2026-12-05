@@ -53,6 +53,16 @@ export const TOTAL_STRIPS = STRIPS_PER_FACE * FACES_BAKED;
 /** 单帧烘带硬顶（§裁定 6）。 */
 export const MAX_STRIPS_PER_FRAME = 8;
 /**
+ * 连续动光（剧情天色过渡 / 拖动时间条：每帧太阳与调色板都在变）在 tiles 模式
+ * 下的单帧条带预算上限（P1-3，2026-12-05）。全量重烘是「快照式」的：任何一次
+ * 亮度/调色板变化都会把整圈条带标记 stale，所以过渡期的每帧成本 = 条带数 ×
+ * 单条带 raymarch。8 条带/帧在 1024² 上实测把 gpuP50 推到 61.9 ms（S4-tod）；
+ * 压到 2 条带/帧后一圈 28 帧（≈0.47 s @60Hz）追平，过渡期 GPU 峰值降约 4×。
+ * 单次跳变（时间条一次写入、qa.setTod 单次调用）不算连续动光，仍走 8 条带/帧
+ * 的快速追平。
+ */
+export const MOVING_STRIPS_CAP = 2;
+/**
  * 烘焙面清单（终审 C1，2026-11-14）：GPU 立方面序 0=+X、1=−X、2=+Y、3=−Y（底面）、
  * 4=+Z、5=−Z。底面（3）永不烘（rd.y 门会全弃，白烧 8 条带），−Z（5）是游戏正前
  * 方向（azimuth 0）必烘——按清单映射，禁止 cursor 直除。
@@ -175,6 +185,23 @@ export function bakeBudget(
   }
   stale = Math.max(0, stale - strips);
   return { strips, staleStrips: stale };
+}
+
+/**
+ * 一圈（快照）的每帧条带预算（P1-3）。与 bakeBudget 的区别：bakeBudget 只回答
+ * "这一帧输入变了多少、该烘几条带"，这里回答"整圈追平期间每帧最多烘几条带"。
+ * 连续动光（相邻两帧都 dirty）在 tiles 模式下钳到 MOVING_STRIPS_CAP；单次跳变
+ * 与 cube 回退路径保持 MAX_STRIPS_PER_FRAME。
+ */
+export function cycleStripBudget(
+  movingLight: boolean,
+  incomingBudget: number,
+  continuous: boolean,
+  tiles: boolean,
+): number {
+  const cap = tiles && continuous ? MOVING_STRIPS_CAP : MAX_STRIPS_PER_FRAME;
+  if (!movingLight) return Math.min(MAX_STRIPS_PER_FRAME, cap);
+  return Math.max(1, Math.min(incomingBudget, cap));
 }
 
 /**
@@ -471,6 +498,11 @@ export async function initBgCumulus(
   const publish = (): void => {
     if(opts.tiles)tileTargets.forEach((target,i)=>r.copyTextureToTexture(tileStaging[i].texture,target.texture,tileRegion));
     else r.copyTextureToTexture(staging.texture, crt.texture, cubeRegion);
+  };
+  // P1-3：tiles 模式按张发布——某张 tile 的 8 条带全部落进 staging 后立即拷这一张，
+  // 把一个周期的 7–9 次 8 MB 整拷摊成每帧最多 1 次，消掉发布帧的复制尖峰。
+  const publishTile = (tile: number): void => {
+    r.copyTextureToTexture(tileStaging[tile].texture, tileTargets[tile].texture, tileRegion);
   };
   const totalStrips = opts.tiles ? layouts.length*STRIPS_PER_FACE : TOTAL_STRIPS;
   const clearCount = opts.tiles ? layouts.length : 6;
@@ -968,6 +1000,8 @@ export async function initBgCumulus(
   let lastPaletteValues = [initial.lit, initial.mid, initial.shade, initial.under, initial.haze].flat();
   const prevLight: LightState = { azDeg: 0, elDeg: 0, paletteVersion: 0 };
   let haveLight = false;
+  // 上一帧 input 是否 dirty：连续动光闸（P1-3）的判据。单跳变只有一帧 dirty。
+  let dirtyPrev = false;
 
   const bakeStrip = (face: number, strip: number): void => {
     uFace.value = face;
@@ -999,6 +1033,7 @@ export async function initBgCumulus(
     }
     publish();
     stale = 0;
+    dirtyPrev = false;
     r.setRenderTarget(null);
     r.setViewport(saved.x, saved.y, saved.z, saved.w);
     r.autoClear = true;
@@ -1098,10 +1133,16 @@ export async function initBgCumulus(
       // Slow day/night motion keeps its one-strip budget across whole cycles.
       const movingLight = next.azDeg !== previousInputLight.azDeg || next.elDeg !== previousInputLight.elDeg;
       const incomingBudget = bakeBudget(previousInputLight, next, 0).strips;
+      const dirtyNow = incomingBudget > 0;
       Object.assign(previousInputLight, next);
+      // P1-3：连续动光（过渡期每帧输入都在变）在 tiles 模式下降每帧条带预算——
+      // 一圈快照的每帧成本就是条带数 × 单条带 raymarch；单跳变仍走 8 条带/帧。
+      const continuous = !!opts.tiles && dirtyPrev && dirtyNow;
+      const stripCap = continuous ? MOVING_STRIPS_CAP : MAX_STRIPS_PER_FRAME;
+      dirtyPrev = dirtyNow;
       // A manual time jump must not wait behind a 40-frame slow-daylight cycle.
       // Finish the current snapshot faster, then pick up the latest input.
-      if (stale > 0) cycleStrips = Math.max(cycleStrips, incomingBudget);
+      if (stale > 0) cycleStrips = Math.max(cycleStrips, Math.min(incomingBudget, stripCap));
       // Finish the frozen snapshot even if newer light/palette values arrive.
       // The next cycle picks those up; continuous changes cannot starve publish.
       if (stale === 0 && haveLight && bakeBudget(prevLight, next, 0).strips === 0) return;
@@ -1110,7 +1151,7 @@ export async function initBgCumulus(
       const savedAutoClear = r.autoClear;
       try {
         if (stale === 0) {
-          cycleStrips = movingLight ? Math.max(1, incomingBudget) : MAX_STRIPS_PER_FRAME;
+          cycleStrips = cycleStripBudget(movingLight, incomingBudget, continuous, !!opts.tiles);
           applySnapshot();
           cursor = 0;
           for (let f = 0; f < clearCount; f += 1) clearFace(f);
@@ -1118,11 +1159,16 @@ export async function initBgCumulus(
         }
         const strips = Math.min(cycleStrips, stale);
         for (let i = 0; i < strips; i += 1) {
-          bakeStrip(faceAt(cursor), cursor % STRIPS_PER_FACE);
+          const strip = cursor % STRIPS_PER_FACE;
+          const face = faceAt(cursor);
+          bakeStrip(face, strip);
+          // P1-3：tiles 模式按张发布——该 tile 的第 8 条带一落就拷这一张，
+          // 把周期末的 7–9 次整拷摊成每帧最多 1 次（消发布尖峰）。
+          if (opts.tiles && strip === STRIPS_PER_FACE - 1) publishTile(face);
           cursor = (cursor + 1) % totalStrips;
         }
         stale -= strips;
-        if (stale === 0) publish();
+        if (stale === 0 && !opts.tiles) publish();
       } finally {
         r.setRenderTarget(null);
         r.setViewport(saved.x, saved.y, saved.z, saved.w);

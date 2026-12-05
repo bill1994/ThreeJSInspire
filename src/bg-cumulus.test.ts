@@ -8,11 +8,13 @@ import {
   BG_PUFF_LOOP_MAX,
   FACES_BAKED,
   MAX_STRIPS_PER_FRAME,
+  MOVING_STRIPS_CAP,
   STEPS,
   STRIPS_PER_FACE,
   TOTAL_STRIPS,
   bakeBudget,
   bakeFaceDirection,
+  cycleStripBudget,
   initBgCumulus,
   type LightState,
   packPuffField,
@@ -45,10 +47,14 @@ describe('camera-relative cloud bake publication', () => {
     for(let x=0;x<100000;x+=1000)rig.update(1,sun,new THREE.Vector3(x,70,0));
     expect(renderer.render).not.toHaveBeenCalled();
     sun.set(-.5,.4,-1).normalize();
+    // P1-3 按张发布：8 条带/帧 = 每帧烘完一张 tile 就立刻发布那一张，
+    // 不再攒到周期末整拷全部 7–9 张（复制峰值摊到每帧 ≤1 次）。
     for(let i=0;i<count-1;i++)rig.update(2,sun);
-    expect(renderer.copyTextureToTexture).toHaveBeenCalledTimes(count);
+    expect(renderer.copyTextureToTexture).toHaveBeenCalledTimes(count + count - 1);
     rig.update(2,sun);
     expect(renderer.copyTextureToTexture).toHaveBeenCalledTimes(count*2);
+    const published = renderer.copyTextureToTexture.mock.calls.slice(count);
+    expect(new Set(published.map(([, destination]) => destination.name)).size).toBe(count);
     for(const [,destination,region] of renderer.copyTextureToTexture.mock.calls) {
       expect(destination.name).toMatch(/^bg_cloud_tile_/);
       expect(region.max.z).toBe(1);
@@ -197,6 +203,25 @@ describe('bg-cumulus bakeBudget（限速条带调度，计划 §裁定 6）', ()
   });
 });
 
+describe('cycleStripBudget（P1-3 连续动光降预算）', () => {
+  it('连续动光 + tiles：8 条带跳变也压到 MOVING_STRIPS_CAP', () => {
+    expect(cycleStripBudget(true, MAX_STRIPS_PER_FRAME, true, true)).toBe(MOVING_STRIPS_CAP);
+  });
+
+  it('单次跳变（只有一帧 dirty）保持 8 条带/帧快速追平', () => {
+    expect(cycleStripBudget(true, 8, false, true)).toBe(8);
+  });
+
+  it('cube 回退路径不受影响（tiles=false 恒 8 条带）', () => {
+    expect(cycleStripBudget(true, 8, true, false)).toBe(8);
+  });
+
+  it('连续但亮度/调色板即变、太阳不动时同样降预算；慢动光保持 1 条带', () => {
+    expect(cycleStripBudget(false, 0, true, true)).toBe(MOVING_STRIPS_CAP);
+    expect(cycleStripBudget(true, 1, true, true)).toBe(1);
+  });
+});
+
 describe('bg-cumulus 模块钉（计划 Global Constraints + §裁定 4/6）', () => {
   it('bisection snapshots its midpoint before either branch (r186 branch-local temporary regression)', async () => {
     const src = (await import('./bg-cumulus?raw')).default as string;
@@ -215,7 +240,16 @@ describe('bg-cumulus 模块钉（计划 Global Constraints + §裁定 4/6）', (
     expect(FACES_BAKED).toBe(5);
     expect(TOTAL_STRIPS).toBe(40);
     expect(MAX_STRIPS_PER_FRAME).toBe(8);
+    expect(MOVING_STRIPS_CAP).toBe(2);
     expect(BG_BAKE_SIZE_DEFAULT).toBe(1024);
+  });
+
+  it('P1-3: tiles 模式按张发布、周期末不再整拷；连续动光走 cycleStripBudget', async () => {
+    const src = (await import('./bg-cumulus?raw')).default as string;
+    expect(src).toMatch(/if \(opts\.tiles && strip === STRIPS_PER_FACE - 1\) publishTile\(face\)/);
+    expect(src).toMatch(/if \(stale === 0 && !opts\.tiles\) publish\(\)/);
+    expect(src).toMatch(/cycleStripBudget\(movingLight, incomingBudget, continuous, !!opts\.tiles\)/);
+    expect(src).toMatch(/const continuous = !!opts\.tiles && dirtyPrev && dirtyNow/);
   });
 
   it('module-graph：src 根文件禁止静态 import three/webgpu|three/tsl', async () => {
