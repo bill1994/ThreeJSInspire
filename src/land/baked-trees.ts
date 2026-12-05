@@ -68,13 +68,19 @@ export function oakBillboard(views: THREE.Texture, horizon: THREE.Color, sun?: T
     // back into the batch's frame before returning. Subtracting the origin only reconstructs
     // a local position while the batch transform is a pure translation - keep it that way if
     // anyone ever scales or rotates the batch.
-    const local = T.positionLocal.toVar();
+    const transform = T.mat4(
+      T.attribute('treeMatrix0', 'vec4'),
+      T.attribute('treeMatrix1', 'vec4'),
+      T.attribute('treeMatrix2', 'vec4'),
+      T.attribute('treeMatrix3', 'vec4'),
+    );
+    const local = transform.mul(T.vec4(T.positionLocal, 1)).xyz.toVar();
     const batchOrigin = T.modelWorldMatrix.mul(T.vec4(0,0,0,1)).xyz.toVar();
     const centre = T.modelWorldMatrix.mul(T.vec4(local.x,local.y,local.z,1)).xyz.toVar();
     const dir = T.cameraPosition.sub(centre).normalize().toVar();
     const right = T.vec3(dir.z,0,dir.x.negate()).normalize();
     const up = dir.cross(right);
-    const params = T.instanceColor;
+    const params = T.attribute('treeParams', 'vec3');
     const yaw = T.atan(dir.x,dir.z).sub(params.y);
     const sector = yaw.div(Math.PI/4).add(16);
     if (fade) {

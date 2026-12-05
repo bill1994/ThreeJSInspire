@@ -18,10 +18,13 @@ import type { Point } from './airflow';
 
 const LAND_LIMIT = 40, TILE_LIMIT = 128, PRELOAD = 2350;
 type IslandPacket = Extract<Packet, {kind:'island'}>;
+type InstancedTreeMesh = THREE.Mesh<THREE.InstancedBufferGeometry>;
 type Resident = {
   spec: IslandSpec; data: IslandPacket; root: THREE.Group; reflection: THREE.Group;
   beacon?: ReturnType<Awaited<ReturnType<typeof lighthouseKit>>['create']>;
-  proxyTrees: THREE.InstancedMesh; farTrees: THREE.InstancedMesh; coverage?: THREE.InstancedBufferAttribute; bytes: number;
+  proxyTrees: InstancedTreeMesh; farTrees: InstancedTreeMesh;
+  farTransforms: THREE.InstancedInterleavedBuffer; proxyTransforms: THREE.InstancedInterleavedBuffer;
+  coverage?: THREE.InstancedBufferAttribute; bytes: number;
 };
 function geometry(data: IslandPacket['full']) {
   const g = new THREE.BufferGeometry();
@@ -70,6 +73,19 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
   const distant = new MeshLambertNodeMaterial({vertexColors:true, fog:false});
   for (const mat of [ground, leaves, bark, distant]) Object.assign(mat, {emissiveNode:ambient});
   const reflectedGround = ground.clone(), reflectedTrees = distant.clone();
+  const applyTreeInstance = T.Fn(() => {
+    const transform = T.mat4(
+      T.attribute('treeMatrix0', 'vec4'),
+      T.attribute('treeMatrix1', 'vec4'),
+      T.attribute('treeMatrix2', 'vec4'),
+      T.attribute('treeMatrix3', 'vec4'),
+    );
+    const p = T.positionLocal;
+    p.assign(transform.mul(T.vec4(p, 1)).xyz);
+    T.normalLocal.assign(T.transformNormal(T.normalLocal, transform));
+    return p;
+  });
+  reflectedTrees.positionNode = applyTreeInstance();
   const reflectOpacity = T.smoothstep(420, 625, T.positionWorld.xz.distance(T.cameraPosition.xz)).oneMinus().mul(0.43);
   for (const mat of [reflectedGround, reflectedTrees]) { mat.transparent = true; mat.opacityNode = reflectOpacity; }
   const fade = !!oaks && fadeLod;
@@ -79,6 +95,8 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
     : coastal
     ? {crown: coastalTreeGeometry('far'), reflectionCrown: coastalTreeGeometry('reflection')}
     : originalTreeGeometry(!!fieldSun);
+  if (!crown.boundingSphere) crown.computeBoundingSphere();
+  if (!reflectionCrown.boundingSphere) reflectionCrown.computeBoundingSphere();
   const group = new THREE.Group(), reflections = new THREE.Group();
   group.name = 'archipelago'; group.userData.separateLandReflection = true;
   scene.add(group);
@@ -136,6 +154,7 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
   const treeCapacity = 96;
   const nearMaterial = distant.clone();
   nearMaterial.positionNode = bark.positionNode;
+  distant.positionNode = applyTreeInstance();
   if (oaks) {
     if (surfaceEffect('trees') && nearMaterial.outputNode) {
       const delta=T.positionWorld.sub(flyby);
@@ -197,6 +216,38 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
     }
     texture.needsUpdate = true;
   }
+  const boundsTempMatrix = new THREE.Matrix4(), boundsTempSphere = new THREE.Sphere();
+  function createInstancedTreeGeometry(base: THREE.BufferGeometry, count: number, dynamic: boolean, withParams: boolean) {
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.setIndex(base.index);
+    for (const [key, attr] of Object.entries(base.attributes)) geo.setAttribute(key, attr);
+    const alloc = Math.max(1, count);
+    const transforms = new THREE.InstancedInterleavedBuffer(new Float32Array(alloc * 16), 16);
+    if (dynamic) transforms.setUsage(THREE.DynamicDrawUsage);
+    for (let col = 0; col < 4; col++) {
+      geo.setAttribute('treeMatrix' + col, new THREE.InterleavedBufferAttribute(transforms, 4, col * 4));
+    }
+    const params = withParams ? new THREE.InstancedBufferAttribute(new Float32Array(alloc * 3), 3) : undefined;
+    if (params) geo.setAttribute('treeParams', params);
+    geo.instanceCount = count;
+    return { geometry: geo, transforms, params };
+  }
+  function instancedBounds(base: THREE.Sphere, matrices: Float32Array, count: number) {
+    const bounds = new THREE.Sphere().makeEmpty();
+    for (let i = 0; i < count; i++) {
+      boundsTempMatrix.fromArray(matrices, i * 16);
+      bounds.union(boundsTempSphere.copy(base).applyMatrix4(boundsTempMatrix));
+    }
+    return bounds;
+  }
+  function disposeInstancedTree(mesh: InstancedTreeMesh, base: THREE.BufferGeometry) {
+    // Detach shared base attributes before dispose() so Three's Geometries.onDispose
+    // only frees per-island instanced buffers and never deletes shared crown attributes.
+    mesh.geometry.setIndex(null);
+    for (const key of Object.keys(base.attributes)) mesh.geometry.deleteAttribute(key);
+    mesh.geometry.dispose();
+    (mesh as THREE.EventDispatcher<{ dispose: object }>).dispatchEvent({ type: 'dispose' });
+  }
   function attach(job: Job, data: Packet) {
     const bytes = buffers(data).reduce((n,b) => n+b.byteLength, 0);
     stats.peakTransfer = Math.max(stats.peakTransfer, bytes);
@@ -206,9 +257,11 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
       return;
     }
     const root = new THREE.Group(), reflection = new THREE.Group();
-    const farGeometry = fade ? crown.clone() : crown;
-    const coverage = fade ? oakCoverage(farGeometry,data.trees.length) : undefined;
-    const farTrees = new THREE.InstancedMesh(farGeometry,billboard?.material ?? distant,data.trees.length);
+    const count = data.trees.length;
+    const farBuilt = createInstancedTreeGeometry(crown, count, true, !!billboard);
+    const proxyBuilt = createInstancedTreeGeometry(reflectionCrown, count, false, false);
+    const coverage = fade ? oakCoverage(farBuilt.geometry, Math.max(1, count)) : undefined;
+    const farTrees: InstancedTreeMesh = new THREE.Mesh(farBuilt.geometry, billboard?.material ?? distant);
     // Billboards are a perspective-sprite layer: they belong in front of the background
     // cloud shells and behind the volume clouds. Both of those are layer facts, not depth
     // facts - see src/render-layers.ts. The volume cloud pass opts out of depth and clips
@@ -217,21 +270,23 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
     // orders batches against each other; they all share this same slot, so it never
     // decides the tree-vs-cloud order.
     farTrees.renderOrder = LAYER.FAR_TREE;
+    farTrees.visible = count > 0;
     if (fade && !preloading) farTrees.userData.oakResidentSince = billboard!.clock.value;
-    const viewParams = new THREE.Color();
-    const proxyTrees = new THREE.InstancedMesh(reflectionCrown, reflectedTrees, data.trees.length);
+    const proxyTrees: InstancedTreeMesh = new THREE.Mesh(proxyBuilt.geometry, reflectedTrees);
+    proxyTrees.visible = count > 0;
     const pose = new THREE.Object3D();
+    const farArray = farBuilt.transforms.array as Float32Array;
+    const proxyArray = proxyBuilt.transforms.array as Float32Array;
     data.trees.forEach(({x,y,z,size}, i) => {
       if (coastal) coastalTreePose(pose, data.trees[i]);
       else {
         pose.position.set(x,y,z); pose.scale.setScalar(size);
         pose.rotation.y = i*2.4; pose.updateMatrix();
       }
-      if (billboard) farTrees.setColorAt(i,viewParams.setRGB(size,pose.rotation.y,oakVariant(data.trees[i])));
-      farTrees.setMatrixAt(i,pose.matrix);
-      proxyTrees.setMatrixAt(i,pose.matrix);
+      if (farBuilt.params) farBuilt.params.setXYZ(i, size, pose.rotation.y, oakVariant(data.trees[i]));
+      pose.matrix.toArray(farArray, i * 16);
+      pose.matrix.toArray(proxyArray, i * 16);
     });
-    farTrees.computeBoundingSphere();
     // Rebase the batch onto the island's own crown centre. three derives a transparent
     // object's sort key from its world position; with every batch sitting at the origin
     // those keys collapse to a single value and their order against other transparent
@@ -240,27 +295,28 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
     // `localMatrices` is kept because showProxy rewrites instances whenever a tree enters
     // or leaves the near set - it must write local matrices, never the world-space ones
     // still held by proxyTrees (those feed the planar reflection).
-    if (billboard) {
-      const centre = farTrees.boundingSphere!.center.clone();
-      const local = new Float32Array(data.trees.length * 16);
-      const moved = new THREE.Matrix4();
-      for (let i = 0; i < data.trees.length; i++) {
-        farTrees.getMatrixAt(i, moved);
-        moved.elements[12] -= centre.x;
-        moved.elements[13] -= centre.y;
-        moved.elements[14] -= centre.z;
-        moved.toArray(local, i * 16);
-        farTrees.setMatrixAt(i, moved);
+    if (billboard && count > 0) {
+      const worldBounds = instancedBounds(crown.boundingSphere!, proxyArray, count);
+      const centre = worldBounds.center.clone();
+      for (let i = 0; i < count; i++) {
+        farArray[i * 16 + 12] -= centre.x;
+        farArray[i * 16 + 13] -= centre.y;
+        farArray[i * 16 + 14] -= centre.z;
       }
+      const local = new Float32Array(farArray);
       farTrees.position.copy(centre);
-      farTrees.instanceMatrix.needsUpdate = true;
       farTrees.userData.localMatrices = local;
       farTrees.userData.batchCentre = centre;
       // Recompute after the rebase: the old centre was measured in the old frame, and
       // reusing it would push the world culling sphere out by 2c.
-      farTrees.computeBoundingSphere();
+      farBuilt.geometry.boundingSphere = instancedBounds(crown.boundingSphere!, local, count);
+    } else {
+      farBuilt.geometry.boundingSphere = instancedBounds(crown.boundingSphere!, farArray, count);
     }
-    proxyTrees.computeBoundingSphere();
+    proxyBuilt.geometry.boundingSphere = instancedBounds(reflectionCrown.boundingSphere!, proxyArray, count);
+    farBuilt.transforms.needsUpdate = true;
+    proxyBuilt.transforms.needsUpdate = true;
+    if (farBuilt.params) farBuilt.params.needsUpdate = true;
     reflection.add(new THREE.Mesh(geometry(data.proxy), reflectedGround), proxyTrees);
     const floor = new THREE.Mesh(geometry(data.full), ground);
     root.add(floor, farTrees);
@@ -291,16 +347,21 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
       reflected.add(new THREE.Mesh(harbourFar,reflectedGround));reflection.add(reflected);
     }
     group.add(root); reflections.add(reflection);
-    land.set(job.key,{spec:job.spec,data,root,reflection,proxyTrees,farTrees,coverage,bytes,beacon});
+    land.set(job.key,{spec:job.spec,data,root,reflection,proxyTrees,farTrees,farTransforms:farBuilt.transforms,proxyTransforms:proxyBuilt.transforms,coverage,bytes,beacon});
     stats.fieldTufts += (data.cover?.anchors.length ?? 0)/3;
     stats.loaded++; stats.residentPacketBytes += bytes; dirty = true;
   }
 
   function evict(key: string, chunk: Resident) {
-    if (chunk.coverage) chunk.farTrees.geometry.dispose();
+    disposeInstancedTree(chunk.farTrees, crown);
+    disposeInstancedTree(chunk.proxyTrees, reflectionCrown);
     for (const root of [chunk.root, chunk.reflection]) {
       root.removeFromParent();
-      for (const child of root.children) if (child instanceof THREE.Mesh && !(child instanceof THREE.InstancedMesh)) child.geometry.dispose();
+      for (const child of root.children) {
+        if (child instanceof THREE.Mesh && child !== chunk.farTrees && child !== chunk.proxyTrees && !(child instanceof THREE.InstancedMesh)) {
+          child.geometry.dispose();
+        }
+      }
       root.traverse(child => { if (child instanceof THREE.InstancedMesh) child.dispose(); });
     }
     stats.fieldTufts -= (chunk.data.cover?.anchors.length ?? 0)/3;
@@ -394,14 +455,14 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
         hiddenLocal.elements[13] -= centre.y;
         hiddenLocal.elements[14] -= centre.z;
       }
-      chunk.farTrees.setMatrixAt(index,hiddenLocal);
+      hiddenLocal.toArray(chunk.farTransforms.array, index * 16);
     } else {
-      if (local) original.fromArray(local,index*16);
-      else chunk.proxyTrees.getMatrixAt(index,original);
-      chunk.farTrees.setMatrixAt(index,original);
+      if (local) original.fromArray(local, index * 16);
+      else original.fromArray(chunk.proxyTransforms.array as Float32Array, index * 16);
+      original.toArray(chunk.farTransforms.array, index * 16);
     }
-    chunk.farTrees.instanceMatrix.addUpdateRange(index*16,16);
-    chunk.farTrees.instanceMatrix.needsUpdate = true;
+    chunk.farTransforms.addUpdateRange(index * 16, 16);
+    chunk.farTransforms.needsUpdate = true;
   }
   function setCoverage(attr: THREE.InstancedBufferAttribute, slot: number, progress: number) {
     const weight = Math.fround(progress * progress * (3 - 2 * progress));
@@ -472,21 +533,24 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
       trees.forEach((tree,i) => setCoverage(nearCoverage[variant],i,selected.get(tree)!.progress));
     });
   }
+  let warming = false;
+  let warmupBeaconChunk: Resident | undefined;
+  const warmupReflChunks = new Set<Resident>();
   function update(time: number, p: Point, eye: Point, high: boolean) {
     shadowClock.value=time;
     flyby.value.set(p.x,p.y,p.z);
     if (billboard) billboard.clock.value = time;
     if (Math.hypot(eye.x-lastX,eye.z-lastZ)>24) plan(eye.x,eye.z);
     pump(); refreshAtlas(eye.x,eye.z);
-    updateTrees(eye,time);
+    if (!warming) updateTrees(eye,time);
     stats.reflectionIslands = stats.reflectionTriangles = 0;
     for (const chunk of land.values()) {
       const d = gap(chunk.spec,eye.x,eye.z);
       if(chunk.beacon) {
-        chunk.beacon.beam.visible=towers.night.value>.002 && d<850;
+        chunk.beacon.beam.visible=(warming && chunk === warmupBeaconChunk) || (towers.night.value>.002 && d<850);
         chunk.beacon.beam.rotation.y=time*Math.PI/5;
       }
-      chunk.reflection.visible = d < 650;
+      chunk.reflection.visible = (warming && warmupReflChunks.has(chunk)) || d < 650;
       if (reflections.visible && chunk.reflection.visible) {
         stats.reflectionIslands++;
         stats.reflectionTriangles += chunk.data.proxy.index.length/3 + (reflectionCrown.index?.count ?? reflectionCrown.attributes.position.count)/3*chunk.data.trees.length;
@@ -514,8 +578,104 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
     harbourGround.color.copy(ground.color);
     leaves.color.copy(ground.color); reflectedGround.color.copy(ground.color);
   }
+  function stageWarmup() {
+    const restoreGrass = flora.stageGrassWarmup();
+    const restoreDebris = flora.stageDebrisWarmup();
+    warming = true;
+    const restores: Array<() => void> = [];
+    const forceRender = (obj: THREE.Object3D) => {
+      const prevVis = obj.visible;
+      const prevCulled = obj.frustumCulled;
+      obj.visible = true;
+      obj.frustumCulled = false;
+      restores.push(() => {
+        obj.visible = prevVis;
+        obj.frustumCulled = prevCulled;
+      });
+    };
+    const warmReflection = (chunk: Resident) => {
+      if (warmupReflChunks.has(chunk)) return;
+      warmupReflChunks.add(chunk);
+      const prevReflVis = chunk.reflection.visible;
+      chunk.reflection.visible = true;
+      restores.push(() => { chunk.reflection.visible = prevReflVis; });
+      chunk.reflection.traverse(c => {
+        if ((c as THREE.Mesh).isMesh && c.visible) forceRender(c);
+      });
+    };
+    let warmedGround = false, warmedHarbourGround = false, warmedFarTrees = false;
+    let warmedProxyTrees = false, warmedReflHarbour = false, warmedReflLighthouse = false;
+    let warmedStrokes = false, warmedBoathouse = false, warmedLighthouse = false;
+    for (const chunk of land.values()) {
+      if (!warmedFarTrees && chunk.farTrees.visible) {
+        forceRender(chunk.farTrees);
+        warmedFarTrees = true;
+      }
+      if (!warmedProxyTrees && chunk.proxyTrees.visible) {
+        warmReflection(chunk);
+        warmedProxyTrees = true;
+      }
+      if (!warmedReflHarbour && chunk.data.harbour) {
+        warmReflection(chunk);
+        warmedReflHarbour = true;
+      }
+      if (!warmedReflLighthouse && chunk.data.lighthouse) {
+        warmReflection(chunk);
+        warmedReflLighthouse = true;
+      }
+      for (const child of chunk.root.children) {
+        if (!warmedGround && child instanceof THREE.Mesh && child.material === ground) {
+          forceRender(child);
+          warmedGround = true;
+        } else if (!warmedHarbourGround && child instanceof THREE.Mesh && child.material === harbourGround) {
+          forceRender(child);
+          warmedHarbourGround = true;
+        } else if (!warmedStrokes && flora.strokes && child instanceof THREE.Mesh && child.material === flora.strokes) {
+          forceRender(child);
+          warmedStrokes = true;
+        } else if (!warmedBoathouse && child instanceof THREE.LOD && child.name === 'bay-boathouse') {
+          const prevAuto = child.autoUpdate;
+          child.autoUpdate = false;
+          restores.push(() => { child.autoUpdate = prevAuto; });
+          forceRender(child);
+          for (const level of child.levels) forceRender(level.object);
+          warmedBoathouse = true;
+        }
+      }
+      if (!warmedLighthouse && chunk.beacon) {
+        warmupBeaconChunk = chunk;
+        chunk.beacon.root.traverse(c => {
+          if ((c as THREE.Mesh).isMesh) forceRender(c);
+        });
+        warmedLighthouse = true;
+      }
+    }
+    const warmupMatrix = new THREE.Matrix4().makeTranslation(0, -10000, 0);
+    treePreview.traverse(obj => {
+      if (obj instanceof THREE.InstancedMesh && obj.count === 0) {
+        const prevMatrix = new THREE.Matrix4();
+        obj.getMatrixAt(0, prevMatrix);
+        obj.setMatrixAt(0, warmupMatrix);
+        obj.count = 1;
+        obj.instanceMatrix.needsUpdate = true;
+        restores.push(() => {
+          obj.setMatrixAt(0, prevMatrix);
+          obj.count = 0;
+          obj.instanceMatrix.needsUpdate = true;
+        });
+      }
+    });
+    return () => {
+      warming = false;
+      warmupBeaconChunk = undefined;
+      warmupReflChunks.clear();
+      for (let i = restores.length - 1; i >= 0; i--) restores[i]();
+      restoreDebris();
+      restoreGrass();
+    };
+  }
   const peakHeight=(x:number,z:number,w:number,d:number)=>footprintPeak(seed,x,z,w,d,fixed?fixedIds:undefined);
-  return {treePreview, heightAt, peakHeight, coast, reflections, stats, flora:flora.stats, stageGrassWarmup:flora.stageGrassWarmup, update, setLight,
+  return {treePreview, heightAt, peakHeight, coast, reflections, stats, flora:flora.stats, stageGrassWarmup:flora.stageGrassWarmup, stageWarmup, update, setLight,
     setReflection(on:boolean){reflections.visible = on;},
     inventory:()=>[...land.values()].map(({spec,data})=>({id:spec.id,kind:spec.kind,x:spec.x,z:spec.z,
       harbour:data.harbour,lighthouse:data.lighthouse, waterways:data.waterways, trees:data.trees.length, triangles:data.full.index.length/3, peak:data.full.position[3*((32*65)+32)+1]}))};

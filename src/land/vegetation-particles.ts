@@ -55,6 +55,7 @@ export async function createDebris(group: THREE.Group, terrain: Pick<ReturnType<
   const end = new Float64Array(CAPACITY);
   const stats = { capacity: CAPACITY, alive: 0, peakAlive: 0, births: [0, 0, 0], uploadedBytes: 0, peakUploadBytes: 0 };
   let cursor = 0;
+  let warming = false;
   function update(time: number, previous: Point, p: Point, distance: number, high: boolean, grade: THREE.Color) {
     stats.capacity = high ? CAPACITY : LOW_CAPACITY;
     geo.instanceCount = stats.capacity;
@@ -99,7 +100,15 @@ export async function createDebris(group: THREE.Group, terrain: Pick<ReturnType<
     stats.peakAlive = Math.max(stats.peakAlive, stats.alive);
     stats.peakUploadBytes = Math.max(stats.peakUploadBytes, stats.uploadedBytes);
     tint.value = 0.14 + 0.86 * smooth(0.54, 1, grade.r);
-    mesh.visible = stats.alive > 0;
+    mesh.visible = warming || stats.alive > 0;
   }
-  return { update, stats };
+  function stageWarmup() {
+    warming = true;
+    mesh.visible = true;
+    return () => {
+      warming = false;
+      mesh.visible = stats.alive > 0;
+    };
+  }
+  return { update, stats, stageWarmup };
 }
