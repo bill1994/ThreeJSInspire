@@ -35,6 +35,13 @@ function pixelThreshold(offset = 0) {
   return pixel.dot(T.vec2(.06711056,.00583715)).fract().mul(52.9829189).fract();
 }
 
+/**
+ * 远景单次采样阈值（P1-2，米）。超过这个距离一棵树冠只剩几个像素，`oakBillboard` 的
+ * 4 视图双线性混合（水平两个 tile 各一次 grad 采样 + 仰角再叠一行）换来的细节像素网格
+ * 根本装不下，却按像素付三次依赖采样。只取最近的那块图集 tile。
+ */
+const FAR_TREE_SAMPLE = 900;
+
 export function oakLodMask() {
   return pixelThreshold().lessThan(T.attribute('oakNearCoverage','float'));
 }
@@ -124,12 +131,18 @@ export function oakBillboard(views: THREE.Texture, horizon: THREE.Color, sun?: T
       const coverage = T.mix(T.smoothstep(.18,.30,pixel.a),pixel.a,visibility.y);
       return T.vec4(pixel.rgb.mul(coverage),coverage);
     }
-    const crown = T.mix(sampleView(uv0),sampleView(uv1),viewWeights.x).toVar();
-    // At shallow and steep angles only one row is needed.
-    T.If(viewWeights.y.greaterThan(0), () => {
-      const row = T.vec2(0,1/6);
-      const upper = T.mix(sampleView(uv0.sub(row)),sampleView(uv1.sub(row)),viewWeights.x);
-      crown.assign(T.mix(crown,upper,viewWeights.y));
+    const crown = T.vec4(0).toVar();
+    // Far crowns get one tile: see FAR_TREE_SAMPLE. Near ones keep the four-view blend.
+    T.If(T.positionWorld.distance(T.cameraPosition).lessThan(FAR_TREE_SAMPLE), () => {
+      crown.assign(T.mix(sampleView(uv0),sampleView(uv1),viewWeights.x));
+      // At shallow and steep angles only one row is needed.
+      T.If(viewWeights.y.greaterThan(0), () => {
+        const row = T.vec2(0,1/6);
+        const upper = T.mix(sampleView(uv0.sub(row)),sampleView(uv1.sub(row)),viewWeights.x);
+        crown.assign(T.mix(crown,upper,viewWeights.y));
+      });
+    }).Else(() => {
+      crown.assign(sampleView(uv0));
     });
     const cutout = T.float(crown.a.greaterThan(pixelThreshold(17)));
     const opacity = T.mix(cutout,crown.a,visibility.y).mul(visibility.x);
