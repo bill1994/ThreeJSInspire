@@ -313,9 +313,11 @@ export async function initPost(
   const color = scenePass.getTextureNode('output'); // HalfFloat: >1 highlights survive for bloom
   const viewZ = scenePass.getViewZNode();
 
-  const glow = bloom(color, fx.bloomStrength, fx.bloomRadius, fx.bloomThreshold);
-  // BloomNode ships at half resolution; the desktop tier has to claim full resolution back.
-  glow.setResolutionScale(1);
+  const glowHigh = bloom(color, fx.bloomStrength, fx.bloomRadius, fx.bloomThreshold);
+  // BloomNode ships at half resolution; the desktop tier claims full resolution back.
+  glowHigh.setResolutionScale(1);
+  const glowLow = bloom(color, fx.bloomStrength, fx.bloomRadius, fx.bloomThreshold);
+  glowLow.setResolutionScale(0.5);
   const dive = uniform(0);
   const p = uv();
   const ray = p.sub(vec2(.5,.51));
@@ -338,8 +340,15 @@ export async function initPost(
     });
     return result;
   })();
-  const lit = color.add(glow);
-  const litDive = streaked.add(glow); // ⚠️ bloom() is only the glow
+  let runDof = presetUsesDof(fx);
+  let runHighBloom = true;
+  let warmingAll = false;
+  const dofEnabled = uniform(runDof ? 1 : 0);
+  const highBloomEnabled = uniform(1);
+
+  const activeGlow = highBloomEnabled.greaterThan(0.5).select(glowHigh, glowLow);
+  const lit = color.add(activeGlow);
+  const litDive = streaked.add(activeGlow); // ⚠️ bloom() is only the glow
 
   // Uniforms, not constants: focus follows the aircraft and quality switching retunes these
   // without rebuilding the node graph.
@@ -354,31 +363,44 @@ export async function initPost(
   // far viewZ is more negative, the lower bound clips it back to DOF_FAR_VIEW_Z.
   const viewZClamped = viewZ.max(DOF_FAR_VIEW_Z);
   const dofNode = dof(litDive, viewZClamped, focus, focal, bokeh); // ⚠️ dof() is the finished image
-  const withDof = smaa(dofNode); // linear-space filter; pipeline transforms afterwards
-  const withoutDof = smaa(lit);
-  // Both branches are waited on, not just the live one — switching quality must not resurrect a
-  // half-decoded graph.
-  await smaaTexturesReady([withDof, withoutDof]);
-  let usingDof = presetUsesDof(fx);
+  const postColor = dofEnabled.lessThan(0.5).select(lit, dofNode);
+  const antialiased = smaa(postColor); // linear-space filter; pipeline transforms afterwards
+  await smaaTexturesReady([antialiased]);
 
-  pipeline.outputNode = usingDof ? withDof : withoutDof;
+  const origDofUpdate = (dofNode as any).updateBefore.bind(dofNode);
+  (dofNode as any).updateBefore = (frame: any) => {
+    if (!warmingAll && !runDof) return;
+    return origDofUpdate(frame);
+  };
+  const origGlowHighUpdate = (glowHigh as any).updateBefore.bind(glowHigh);
+  (glowHigh as any).updateBefore = (frame: any) => {
+    if (!warmingAll && !runHighBloom) return;
+    return origGlowHighUpdate(frame);
+  };
+  const origGlowLowUpdate = (glowLow as any).updateBefore.bind(glowLow);
+  (glowLow as any).updateBefore = (frame: any) => {
+    if (!warmingAll && runHighBloom) return;
+    return origGlowLowUpdate(frame);
+  };
+
+  pipeline.outputNode = antialiased;
   pipeline.needsUpdate = true;
 
-  /** Swaps the live graph only when the tier actually changes; one recompile per change. */
+  /** Swaps DOF/Bloom branches via uniforms with zero graph recompilation. */
   const syncDof = (next: PostFx): void => {
-    const want = presetUsesDof(next);
-    if (want === usingDof) return;
-    usingDof = want;
-    pipeline.outputNode = want ? withDof : withoutDof;
-    pipeline.needsUpdate = true;
+    runDof = presetUsesDof(next);
+    dofEnabled.value = runDof ? 1 : 0;
   };
 
   const applyFx = (next: PostFx): void => {
     fx = next;
     // `bloom: false` collapses to strength 0: BloomNode has no enable flag.
-    glow.strength.value = next.bloom ? next.bloomStrength : 0;
-    glow.radius.value = next.bloomRadius;
-    glow.threshold.value = next.bloomThreshold;
+    const bloomStrength = next.bloom ? next.bloomStrength : 0;
+    for (const g of [glowHigh, glowLow]) {
+      g.strength.value = bloomStrength;
+      g.radius.value = next.bloomRadius;
+      g.threshold.value = next.bloomThreshold;
+    }
     focus.value = next.focusDistance;
     focal.value = next.focalLength;
     bokeh.value = next.bokehScale;
@@ -401,10 +423,12 @@ export async function initPost(
     const sizer = dofNode as unknown as { setSize?: (w: number, h: number) => void };
     sizer.setSize?.(Math.max(1, Math.round(size.x)), Math.max(1, Math.round(size.y)));
   };
+  warmingAll = true;
   pipeline.render();
   syncDofSize();
   pipeline.needsUpdate = true;
   pipeline.render();
+  warmingAll = false;
 
   return {
     render(): void {
@@ -417,7 +441,8 @@ export async function initPost(
       focus.value = next.focusDistance;
     },
     setQuality(high: boolean): void {
-      glow.setResolutionScale(high ? 1 : 0.5);
+      runHighBloom = high;
+      highBloomEnabled.value = high ? 1 : 0;
       applyFx(clampFx(high ? POST_HIGH : POST_LOW));
     },
     setFx(partial: Partial<PostFx>): void {
@@ -426,10 +451,10 @@ export async function initPost(
     dispose(): void {
       // `RenderPipeline.dispose()` frees only its quad material; every node owns render targets.
       scenePass.dispose();
-      glow.dispose();
+      glowHigh.dispose();
+      glowLow.dispose();
       dofNode.dispose();
-      withDof.dispose();
-      withoutDof.dispose();
+      antialiased.dispose();
       pipeline.dispose();
     },
     get fx() {
