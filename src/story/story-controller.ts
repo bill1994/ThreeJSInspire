@@ -46,6 +46,7 @@ export interface StoryPoseInput {
 export interface StoryControllerHandle {
   isPaused(): boolean;
   syncInitialSky(): void;
+  stageMarkerWarmup(): () => void;
   stepPaused(dt: number): void;
   stepFlight(dt: number, plane: StoryPoseInput | undefined, camera: THREE.PerspectiveCamera): void;
   handleTap(): void;
@@ -146,6 +147,10 @@ export function initStory(opts: StoryInitOptions): StoryControllerHandle {
 
     syncInitialSky(): void {
       applySky(0, true);
+    },
+
+    stageMarkerWarmup(): () => void {
+      return marker.stageWarmup();
     },
 
     stepPaused(dt: number): void {

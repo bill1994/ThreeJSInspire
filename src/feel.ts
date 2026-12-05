@@ -613,8 +613,8 @@ export function initFeel(scene: THREE.Scene, refined=false, mode: FeelMode = 'v1
   mistTex.needsUpdate = true;
   const mists: THREE.Sprite[] = [];
   // Fixed per-sprite lateral offsets so the row never collapses into one puff.
-  const splashAtlas = refined && typeof document!=='undefined' ? new THREE.TextureLoader().load('/assets/skim-splash.png') : null;
   const splashFrames:THREE.Texture[]=[];
+  let disposed = false;
   const mistJitter: Array<{ x: number; z: number }> = [];
   for (let i = 0; i < MIST_COUNT; i += 1) {
     mistJitter.push({ x: (poolRand() - 0.5) * 8, z: (poolRand() - 0.5) * 6 - 1 });
@@ -634,6 +634,19 @@ export function initFeel(scene: THREE.Scene, refined=false, mode: FeelMode = 'v1
     scene.add(sp);
     mists.push(sp);
   }
+  const initSplashFrames = (atlas: THREE.Texture): void => {
+    if (disposed || splashFrames.length > 0) return;
+    for (let i = 0; i < MIST_COUNT; i += 1) {
+      const tex = atlas.clone();
+      tex.repeat.set(1 / 6, 1);
+      tex.needsUpdate = true;
+      splashFrames[i] = tex;
+      const mat = mists[i].material as THREE.SpriteMaterial;
+      mat.map = tex;
+      mat.needsUpdate = true;
+    }
+  };
+  const splashAtlas = refined && typeof document!=='undefined' ? new THREE.TextureLoader().load('/assets/skim-splash.png', initSplashFrames) : null;
   let mistOn = true; // P1-1 perf: low tier parks the sprites with the spray
 
   // P1-3 comfort: 1 = full ride, 0.4 = reduced. Scales the shake OUTPUT at
@@ -899,10 +912,7 @@ export function initFeel(scene: THREE.Scene, refined=false, mode: FeelMode = 'v1
           const source = floats?.[i % 2] ?? _wakeAnchor;
           if(splashAtlas?.image){
             const mat=sp.material as THREE.SpriteMaterial;
-            if(!splashFrames[i]){
-              const tex=splashAtlas.clone();tex.repeat.set(1/6,1);tex.needsUpdate=true;
-              splashFrames[i]=tex;mat.map=tex;mat.needsUpdate=true;
-            }
+            if(!splashFrames[i]) initSplashFrames(splashAtlas);
             splashFrames[i].offset.x=Math.min(5,Math.floor(f*6))/6;
             mat.opacity=(1-f)*(floats?.[i % 2].strength ?? skim)*(.5+.5*speed01)*(1+Math.sin(ctx.bank)*(i%2?-.32:.32));
             mat.color.setScalar(.3+.7*(ctx.daylight01??1));
@@ -931,6 +941,7 @@ export function initFeel(scene: THREE.Scene, refined=false, mode: FeelMode = 'v1
       shakeScale = Number.isFinite(s) ? Math.min(Math.max(s, 0), 1) : 1;
     },
     dispose(): void {
+      disposed = true;
       for (const p of pings) {
         scene.remove(p.mesh);
         p.mat.dispose();

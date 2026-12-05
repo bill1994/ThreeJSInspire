@@ -6,6 +6,7 @@ export interface FragmentMarkerHandle {
   setPosition(pos: Vec3Like): void;
   setVisible(visible: boolean): void;
   setNightFactor(night01: number): void;
+  stageWarmup(): () => void;
   update(dt: number, planePos: Vec3Like, planeYaw: number): 'idle' | 'absorbing' | 'absorbed';
   startAbsorb(distanceM: number): void;
   dispose(): void;
@@ -55,6 +56,8 @@ export function initFragmentMarker(scene: THREE.Scene): FragmentMarkerHandle {
 
   let clock = 0;
   let nightFactor = 0;
+  let logicalVisible = false;
+  let warming = false;
   let absorbing = false;
   let absorbElapsed = 0;
   let absorbDuration = 0.25;
@@ -68,12 +71,32 @@ export function initFragmentMarker(scene: THREE.Scene): FragmentMarkerHandle {
     },
 
     setVisible(visible: boolean): void {
-      group.visible = visible;
+      logicalVisible = visible;
+      group.visible = warming || visible;
       if (!visible) {
         absorbing = false;
         burstElapsed = -1;
         group.scale.setScalar(1);
       }
+    },
+
+    stageWarmup(): () => void {
+      const prevPos = group.position.clone();
+      const prevCulled = [orb.frustumCulled, halo.frustumCulled, beam.frustumCulled] as const;
+      warming = true;
+      group.position.set(0, -10000, 0);
+      group.visible = true;
+      orb.frustumCulled = false;
+      halo.frustumCulled = false;
+      beam.frustumCulled = false;
+      return () => {
+        warming = false;
+        group.position.copy(prevPos);
+        orb.frustumCulled = prevCulled[0];
+        halo.frustumCulled = prevCulled[1];
+        beam.frustumCulled = prevCulled[2];
+        group.visible = logicalVisible;
+      };
     },
 
     setNightFactor(night01: number): void {
@@ -88,6 +111,7 @@ export function initFragmentMarker(scene: THREE.Scene): FragmentMarkerHandle {
       absorbElapsed = 0;
       absorbDuration = Math.min(0.3, Math.max(0.12, (distanceM / 30) * 0.3));
       absorbStartPos.copy(group.position);
+      logicalVisible = true;
       group.visible = true;
     },
 
@@ -104,7 +128,8 @@ export function initFragmentMarker(scene: THREE.Scene): FragmentMarkerHandle {
         haloMat.opacity = (1 - p) * 0.7;
         if (burstElapsed >= 0.1) {
           burstElapsed = -1;
-          group.visible = false;
+          logicalVisible = false;
+          group.visible = warming;
           group.scale.setScalar(1);
           return 'absorbed';
         }

@@ -949,17 +949,19 @@ async function boot(): Promise<void> {
     const puffField = scene.getObjectByName('puff-field');
     const clouds = puffField?.visible ? puffField.children.filter(mesh => mesh.visible && mesh.frustumCulled) : [];
     const headlight = world?.headlight;
-    if (clouds.length || archipelago || headlight) {
+    if (clouds.length || archipelago || headlight || story) {
       // Warm the live render passes while the loading screen covers the view.
-      const restoreGrass = archipelago?.stageGrassWarmup();
+      const restoreArchipelago = archipelago?.stageWarmup();
       const restoreBeam = headlight?.stageBeamWarmup();
+      const restoreMarker = story?.stageMarkerWarmup?.();
       for (const cloud of clouds) cloud.frustumCulled = false;
       try {
         stepFrame(0);
         await queue?.onSubmittedWorkDone();
       } finally {
         for (const cloud of clouds) cloud.frustumCulled = true;
-        restoreGrass?.();
+        restoreMarker?.();
+        restoreArchipelago?.();
         restoreBeam?.();
       }
       // Show the flight's starting view with normal visibility.
