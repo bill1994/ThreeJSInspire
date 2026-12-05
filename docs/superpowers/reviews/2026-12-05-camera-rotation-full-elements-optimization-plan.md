@@ -240,7 +240,17 @@ node artifacts\stutter-2026-12-05\measure-rotation.mjs --stage 2
 ### 门禁判定
 
 - `S1-rot`：`fps 59.7 ≥ 59.0` ✅；`gpuP50 9.5 ≤ 14 ms` ✅；`gpuP95 21.4 ≤ 24 ms` ✅；`>50 ms = 0 ≤ 1` ✅；`>100 ms = 0` ✅；`errors = 0` ✅。**第二波验收通过。**
-- `A9-toggle-rot`：`longtasks = 0` ✅、`pipesTotal` 由 100 降到 1 ✅、`errors = 0` ✅；仍余 **1 帧 143 ms**（`low#0` 段 `t≈25.9 s`，LOAF 记录 `render≈136 ms`，非长时间任务）。该尾刺在 `S1-rot` 两轮中一次出现（165 ms）、一轮未复现（44.1 ms 封顶），按「偶发环境事件（岛块上传 / GC 级）」记录为残留风险，未在本波内继续追。
+- `A9-toggle-rot`：`longtasks = 0` ✅、`pipesTotal` 由 100 降到 1 ✅、`errors = 0` ✅，见下方残留风险。
+
+### 残留风险（本波未闭环，如实记录）
+
+> 这一条**没修**，也不要当成已解决。
+
+- **现象**：`A9-toggle-rot` 全程仍余 **1 帧 143.1 ms**，落在 `low#0` 段 `t≈25.9 s`；LOAF 记录 `render≈136.4 ms`、`block=0`、`scripts≈7 ms`，`longtasks` 为空（不是长任务、不是管线懒编译，`pipesTotal` 全程 1）。
+- **不可复现**：同一提交下 `S1-rot` 跑了两轮——`summary-wave2-step1.json` 一轮出现过同类尾刺（165 ms，`t≈31.8 s`，`render≈155.9 ms`），出厂的 `summary-wave2.json` 一轮完全没有（`dtMax` 44.1 ms、`>50 ms` 为 0）。两处都落在「开场 30 秒之后、帧内容无变化」的位置。
+- **当前判断**：属「偶发环境事件（岛块上传 / GC / 系统抢占）」量级的一次性尖峰，而非第二波改动引入的常驻成本——三项改动全部只减不减 GPU 开销，且 `S3-low`（同为低档、更贴岛）`dtMax` 仅 76.3 ms。**未在本波内继续追。**
+- **下次怎么定位**：给 `archipelago` 的 tile 上传加时间戳环形缓冲，把 `dt>50 ms` 的帧与 `peakTransfer`/`loaded` 变化对齐；再挂 `PerformanceObserver('gc')` 看是否落在同一帧。若确认是 tile 上传，走 P2 的「上传分帧」而不是回退第二波。
+- **验收口径**：本波 `A9` 判定按「`longtasks = 0`、`errors = 0`、`pipesTotal = 1`」通过；`>100 ms = 1` 保留为已知残留，第三波结束后再复测一次，若稳定复现再单独立项。
 
 ### 视觉对照（冻结帧 A/B，`?qa=frozen` + `qa.step(24)` + `qa.setTod()`）
 
