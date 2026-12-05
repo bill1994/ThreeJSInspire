@@ -275,3 +275,34 @@ node artifacts/stutter-2026-12-05/measure-rotation.mjs --stage wave2 --only S1-r
 ```
 
 > 测量脚本本次新增 `--only <ids>`、`--extra <query>`、`--out <file>` 三个开关：聚焦复跑写进 `runs-<stage>-probe/` 与 `summary-<stage>-probe.json`，不会覆盖任何已验收波次的 `runs-*/` 与 `summary-*.json` 基线。
+
+---
+
+## 8. 第三波（P1-3）实施结果（2026-12-05，代码 + 单测已过，live 门禁待复测）
+
+### 实际落地改动
+
+1. **tiles 模式按张发布**（`src/bg-cumulus.ts`）：新增 `publishTile(tile)`；`update()` 在每条带烘完后判断 `strip === STRIPS_PER_FACE - 1`（即该 tile 的第 8 条带刚落入 staging）就立即 `copyTextureToTexture` 这一张；周期末只对 cube 回退路径保留 `publish()`。原来「周期末一次整拷 7–9 张 `1024²` HalfFloat（≈8 MB/张）」被摊成「每帧最多 1 次拷贝」，发布帧的复制尖峰消失。
+2. **连续动光降每帧条带预算**：新增 `MOVING_STRIPS_CAP = 2` 与纯函数 `cycleStripBudget(movingLight, incomingBudget, continuous, tiles)`；`continuous = !!opts.tiles && dirtyPrev && dirtyNow`（相邻两帧输入都 dirty，即过渡期/拖动时间条那种持续变化）。连续动光时一圈 56–72 条带按 **2 条带/帧**推进（≈28–36 帧 ≈ 0.5–0.6 s 追平）；**单次跳变**（时间条一次写入、`qa.setTod` 单次调用、启动首烘）仍按 8 条带/帧快速追平；cube 回退路径完全不变。
+3. **没有采用方案 ② 的「`setSkyHours` 0.25° 步进阈值」**——理由是机制性的，不是口味：全量重烘是**快照式**的，任何一次亮度/调色板变化都把整圈条带标 `stale`，条带预算按**相邻两次输入的角差**计算。把天色推送间隔从 1 帧拉到 12 帧，单次 `incomingBudget` 就从 1 条带涨到 `ceil(0.25/0.05)=5` 条带/帧，而周期数不变 → 每帧 GPU 成本反而涨 5×。限流必须落在「每帧烘几条带」上，而不是「多久推一次天色」。方案 ② 的后半段（tiles 分辨率 1024→512–768）保留为备用手段，本波未动。
+
+### 验证（本机，无采集器）
+
+- `npx tsc --noEmit` 0；`npx vitest run` **97 文件 / 945 用例全绿**（新增 5 条：`cycleStripBudget` 4 条 + 按张发布的源码钉 1 条）；`npx vite build` 通过。
+- `src/bg-cumulus.test.ts` 的 tiles 用例改为断言「每烘完一张 tile 立刻产生一次 `copyTextureToTexture`，一个周期合计 7–9 次且目标 tile 互不重复」；源码钉 `if (opts.tiles && strip === STRIPS_PER_FACE - 1) publishTile(face)` 与 `if (stale === 0 && !opts.tiles) publish()`，防止退回整拷。
+- **live 门禁未复测**：`artifacts/stutter-2026-12-05/` 未入库（被 `.gitignore` 排除），本机没有采集器，`S4-tod` 的 `fps`/`gpuP50` 必须在有采集器的机器上按 §5 复跑后填表。
+
+### 预期与风险
+
+- **预期**：212.4 ms 级发布尖峰消失；连续快扫时每帧烘焙成本由 8 条带降到 2 条带（约 −75%），`S4-tod` 的 `gpuP50 61.9` 有希望落到 18 ms 门禁内。
+- **代价**：快扫时云比天空晚约 0.5 s 收敛（天空仍逐帧跟随）。正式剧情过渡是 **60 s**（`story-state.ts` 的 `transitionDurationS = fastMode ? 8 : 60`），缓扫本来就是 1 条带/帧，不受影响；只有 8 s 快速模式与测量脚本的快扫会看到这点滞后。
+- **风险**：若 `S4-tod` 复测仍超 18 ms，先把 `MOVING_STRIPS_CAP` 降到 1（追平时间翻倍到 ≈1 s），再考虑 tiles 分辨率降到 512–768。
+
+### 复现命令
+
+```powershell
+npm test
+npm run build
+# 采集器就位后：只复跑 S4-tod，不覆盖已验收波次
+node artifacts/stutter-2026-12-05/measure-rotation.mjs --stage wave3 --only S4-tod --out summary-wave3.json
+```
