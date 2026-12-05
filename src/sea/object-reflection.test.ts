@@ -23,9 +23,17 @@ describe('local water reflection',()=>{
     puff.frustumCulled=true;
     r.update(scene,camera,1,true);
     expect(copy.frustumCulled).toBe(true);
-    const reflectedDispose=vi.spyOn(copy.material as THREE.Material,'dispose');
+    const reflectedMat=copy.material as THREE.Material;
+    const reflectedDispose=vi.spyOn(reflectedMat,'dispose');
     r.setPuffSoftness(false);r.update(scene,camera,1);expect(r.captures).toBe(4);
-    puffs.visible=false;r.update(scene,camera,2);expect(reflectedDispose).toHaveBeenCalledOnce();
+    puffs.visible=false;r.update(scene,camera,2);
+    expect(copy.visible).toBe(false);
+    expect(reflectedDispose).not.toHaveBeenCalled();
+    puffs.visible=true;r.update(scene,camera,3);
+    expect(copy.visible).toBe(true);
+    expect(copy.material).toBe(reflectedMat);
+    puffs.remove(puff);r.update(scene,camera,4);
+    expect(reflectedDispose).toHaveBeenCalledOnce();
     r.dispose();expect(liveDispose).not.toHaveBeenCalled();
   });
   it('selects visible aircraft, puffs and opt-in terrain, excluding water and hidden ancestors',()=>{

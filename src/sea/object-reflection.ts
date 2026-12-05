@@ -16,6 +16,15 @@ export function waterReflectables(scene: THREE.Scene): THREE.Object3D[] {
   return result;
 }
 
+function isAttachedTo(node: THREE.Object3D, root: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = node;
+  while (cur) {
+    if (cur === root) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
 /** Reflection across y=0, with a standard projection so volume depth decoding
  * stays valid. Clipping belongs to the private capture scene instead. */
 export function mirrorWaterCamera(source: THREE.PerspectiveCamera, target: THREE.PerspectiveCamera) {
@@ -64,10 +73,18 @@ export async function initObjectReflection(renderer: any) {
       target.setSize(Math.max(1,Math.round(size.x*scale)),Math.max(1,Math.round(size.y*scale)));
       scene.updateMatrixWorld();
       const objects=new Set(waterReflectables(scene));
-      for(const [source,clone] of pairs) if(!objects.has(source)){group.remove(clone);pairs.delete(source);puffMaterials.get(source)?.dispose();puffMaterials.delete(source);}
+      for(const [source,clone] of pairs){
+        if(objects.has(source)) continue;
+        if(isAttachedTo(source,scene)){
+          clone.visible=false;
+        }else{
+          group.remove(clone);pairs.delete(source);puffMaterials.get(source)?.dispose();puffMaterials.delete(source);
+        }
+      }
       for(const source of objects) {
         let clone=pairs.get(source);
         if(!clone){clone=source.clone(false);clone.matrixAutoUpdate=false;clone.castShadow=false;group.add(clone);pairs.set(source,clone);}
+        clone.visible=true;
         clone.matrix.copy(source.matrixWorld);clone.matrixWorldNeedsUpdate=true;clone.renderOrder=source.renderOrder;
         clone.frustumCulled=source.frustumCulled;
         if((source as THREE.Mesh).isMesh){
