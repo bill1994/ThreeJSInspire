@@ -39,6 +39,19 @@ describe('sea material source', () => {
   it('mounts four named rings', () => {
     expect(sources['./material.ts']).toMatch(/sea-r\$\{/);
   });
+
+  it('P2-2: a hidden sea stops paying for the FFT dispatch', () => {
+    const src = sources['./material.ts'];
+    // The gate has to wrap both cascades; `setVisible` has to flip the flag.
+    expect(src).toMatch(/if \(renderer && visible\) \{\s*handles\[0\]\.compute\(t\);/);
+    expect(src).toMatch(/setVisible\(v: boolean\): void \{\s*visible = v;/);
+  });
+
+  it('P2-1: the C1 cascade refreshes on a stride instead of every frame', () => {
+    const src = sources['./material.ts'];
+    expect(src).toMatch(/export const C1_UPDATE_STRIDE = 2;/);
+    expect(src).toMatch(/highQuality && c1Tick\+\+ % C1_UPDATE_STRIDE === 0/);
+  });
 });
 
 describe('sea material shader-sign tripwires (review pass)', () => {

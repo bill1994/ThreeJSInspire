@@ -59,6 +59,17 @@ import { CLOUD_REFLECTION, initCloudReflection } from './cloud-reflection';
 const SPECTRUM_WIND_SPEED = 9;
 const SPECTRUM_SEED = 20261106;
 
+/**
+ * P2-1: refresh stride of the C1 (fine chop / jacobian) cascade. Each dispatch
+ * costs 20 `renderer.compute()` calls plus four RGBA32F mip blits, and C1 only
+ * feeds sub-metre chop — at 60 Hz a one-frame-old C1 field is invisible, so high
+ * tier runs it every other frame and halves its dispatch share. `compute(t)` is
+ * stateless per timestamp (the kernel chain re-derives from spectrum + timeU), so
+ * a skipped frame costs freshness, never correctness. Set to 1 to restore
+ * per-frame C1 for an A/B.
+ */
+export const C1_UPDATE_STRIDE = 2;
+
 /** Detail normal map: 4 m repeat over 256² texels = 1.6 cm per texel. */
 const DETAIL_REPEAT_METRES = 4;
 const DETAIL_SIZE = 256;
@@ -941,6 +952,14 @@ export async function initSea(
 
   let time = 0;
   let highQuality = true;
+  /**
+   * P2-2: `?sea=0` used to only hide the meshes while `update()` kept issuing
+   * both cascades every frame — an A/B capture paid the full FFT bill for a sea
+   * it could not see. The hidden flag stops the dispatch entirely.
+   */
+  let visible = true;
+  /** P2-1: frame counter for the C1 update stride. */
+  let c1Tick = 0;
   // 外部（如 ?sea=nochop）显式设置过的 chop 意图，不让 setQuality 的自动
   // 降档/回升静默改写。null = 无覆盖（setQuality 自由改 c1Gate）。
   let chopOverride: boolean | null = null;
@@ -958,10 +977,12 @@ export async function initSea(
       for (const bits of materialBits) bits.radPerPixel.value = radPerPixel;
       for (const bits of materialBits) bits.speedU.value = s;
       // Without a renderer (node tests) the clock still advances; the GPU
-      // dispatch and the mip blit need the live WebGPURenderer.
-      if (renderer) {
+      // dispatch and the mip blit need the live WebGPURenderer. Hidden sea
+      // (?sea=0) skips the dispatch too (P2-2) — `compute(t)` is stateless, so a
+      // re-shown sea picks up the next frame's timestamp without a catch-up.
+      if (renderer && visible) {
         handles[0].compute(t);
-        if (highQuality) handles[1].compute(t);
+        if (highQuality && c1Tick++ % C1_UPDATE_STRIDE === 0) handles[1].compute(t);
       }
       for (const mesh of meshes) mesh.position.set(camera.x, 0, camera.z);
     },
@@ -997,6 +1018,7 @@ export async function initSea(
       }
     },
     setVisible(v: boolean): void {
+      visible = v;
       for (const mesh of meshes) mesh.visible = v;
     },
     setChopGate(on: boolean): void {

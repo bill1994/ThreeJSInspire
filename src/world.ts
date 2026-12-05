@@ -83,6 +83,17 @@ export interface WorldHandles {
 export const SLOW_FRAME_MS = 24;
 /** Consecutive slow frames before the world steps its quality down. */
 export const SLOW_FRAME_LIMIT = 60;
+/**
+ * P2-3: sliding window (frames) that catches jitter too ragged to hold a clean
+ * run. A 30/60 alternation resets `slowRun` on every 16.7 ms frame, so the
+ * consecutive rule never fires and the tier stays high while every other
+ * presented frame misses vsync.
+ */
+export const SLOW_WINDOW_FRAMES = 120;
+/** Frame time that counts toward the window's slow share (tighter than the run rule). */
+export const SLOW_RATIO_MS = 22;
+/** Slow share of a full window that steps quality down. */
+export const SLOW_RATIO = 0.35;
 /** Frame delta ceiling (a tab restore must not teleport the animation). */
 export const MAX_DT = 0.1;
 
@@ -94,25 +105,62 @@ export class FrameGovernor {
   readonly slowFrameMs: number;
   readonly slowFrameLimit: number;
   readonly maxDt: number;
+  readonly windowFrames: number;
+  readonly slowRatioMs: number;
+  readonly slowRatio: number;
 
   private slowRun = 0;
   private degradedFlag = false;
+  /** Ring of 1/0 slow flags; `windowHead` is the next slot to overwrite. */
+  private readonly window: Uint8Array;
+  private windowHead = 0;
+  private windowFill = 0;
+  private slowInWindow = 0;
 
-  constructor(options: { slowFrameMs?: number; slowFrameLimit?: number; maxDt?: number } = {}) {
+  constructor(
+    options: {
+      slowFrameMs?: number;
+      slowFrameLimit?: number;
+      maxDt?: number;
+      windowFrames?: number;
+      slowRatioMs?: number;
+      slowRatio?: number;
+    } = {},
+  ) {
     this.slowFrameMs = options.slowFrameMs ?? SLOW_FRAME_MS;
     this.slowFrameLimit = options.slowFrameLimit ?? SLOW_FRAME_LIMIT;
     this.maxDt = options.maxDt ?? MAX_DT;
+    this.windowFrames = Math.max(1, Math.trunc(options.windowFrames ?? SLOW_WINDOW_FRAMES));
+    this.slowRatioMs = options.slowRatioMs ?? SLOW_RATIO_MS;
+    this.slowRatio = options.slowRatio ?? SLOW_RATIO;
+    this.window = new Uint8Array(this.windowFrames);
   }
 
   /** Records one frame and returns the sanitised delta in seconds. */
   tick(dtSeconds: number): number {
     const finite = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 0;
     const clamped = Math.min(finite, this.maxDt);
+    const ms = clamped * 1000;
 
-    if (clamped * 1000 > this.slowFrameMs) this.slowRun += 1;
-    else this.slowRun = 0;
+    // A zero delta is a paused/restored tab, not a frame: it neither extends nor
+    // resets either rule (letting it reset the run would hide a real hitch).
+    if (ms > 0) {
+      if (ms > this.slowFrameMs) this.slowRun += 1;
+      else this.slowRun = 0;
 
-    if (!this.degradedFlag && this.slowRun >= this.slowFrameLimit) this.degradedFlag = true;
+      const slowEntry = ms > this.slowRatioMs ? 1 : 0;
+      if (this.windowFill === this.window.length) this.slowInWindow -= this.window[this.windowHead];
+      else this.windowFill += 1;
+      this.window[this.windowHead] = slowEntry;
+      this.windowHead = (this.windowHead + 1) % this.window.length;
+      this.slowInWindow += slowEntry;
+
+      if (!this.degradedFlag) {
+        const ragged =
+          this.windowFill >= this.window.length && this.slowInWindow / this.windowFill >= this.slowRatio;
+        if (this.slowRun >= this.slowFrameLimit || ragged) this.degradedFlag = true;
+      }
+    }
 
     return clamped;
   }

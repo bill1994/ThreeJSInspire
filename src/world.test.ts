@@ -5,6 +5,7 @@ import {
   MAX_DT,
   SLOW_FRAME_LIMIT,
   SLOW_FRAME_MS,
+  SLOW_WINDOW_FRAMES,
   initWorld,
   isMobileLike,
 } from './world';
@@ -72,6 +73,30 @@ describe('FrameGovernor', () => {
     const g = new FrameGovernor();
     for (let i = 0; i < 200; i++) g.tick(0);
     expect(g.degraded).toBe(false);
+  });
+
+  it('catches a 30/60 alternation the consecutive run never sees (P2-3)', () => {
+    const g = new FrameGovernor();
+    for (let i = 0; i < SLOW_WINDOW_FRAMES / 2; i++) {
+      g.tick(0.033);
+      g.tick(0.0167);
+    }
+    // Every other frame misses vsync, yet the run resets each time it hits 1.
+    expect(g.slowFrames).toBe(0);
+    expect(g.degraded).toBe(true);
+  });
+
+  it('leaves a steady 60 Hz run alone', () => {
+    const g = new FrameGovernor();
+    for (let i = 0; i < SLOW_WINDOW_FRAMES * 3; i++) g.tick(1 / 60);
+    expect(g.degraded).toBe(false);
+  });
+
+  it('steps down on a sustained 45 Hz that the 24 ms run rule ignores', () => {
+    const g = new FrameGovernor();
+    for (let i = 0; i < SLOW_WINDOW_FRAMES; i++) g.tick(1 / 45);
+    expect(g.slowFrames).toBe(0); // 22.2 ms is under SLOW_FRAME_MS
+    expect(g.degraded).toBe(true);
   });
 });
 
