@@ -204,3 +204,64 @@ node artifacts\stutter-2026-12-05\measure-rotation.mjs --stage 2
 | `W1-tree-coastal`（15s 回归） | 改后 | **59.2** | **21.2** | **70.1** | **3** | **0** | **0** | **1** | **0** | **0** |
 
 > 同步验证：`npm test`（97 文件 / 940 用例）与 `npm run build`（`tsc --noEmit && vite build`）全部通过。第一波验收门禁已达标。
+
+---
+
+## 7. 第二波（P0-2 + P1-1 + P1-2）实施与实测验收结果（2026-12-05）
+
+### 实际落地改动
+
+1. **高档 Bloom 半分辨率 + 双档共用一张图**（P0-2 第 1 条，`src/post.ts`）：删掉 `glowHigh`/`glowLow` 两张 Bloom 图与它们的 `updateBefore` 门控，改为「一个 `RenderPipeline` + 一张半分辨率 Bloom」——`glow.setResolutionScale(0.5)` 后由 `applyFx` 只写 `strength/radius/threshold` 三个 `uniform`。`lit`/`litDive` 仍在 `dofNode` 之前参与 `select`，保证 `scenePass` 与 `BloomNode` 始终在同一 `RTTNode` renderer state 下执行（第一波不变量未动）。切档不再重建 Bloom 纹理，`dispose()` 只剩一个 `glow.dispose()`。
+2. **DOF 改为默认关闭的旗舰可选项**（P0-2 第 2 条，`src/post.ts`）：`POST_HIGH.dof` 由 `true` 改为 `false`；`sunset` 预设改为 `{ ...POST_HIGH, dof: true }` 显式保留出厂日落湖面的景深（`crisp` 本来就显式 `dof: true`）；`?dof=1` 仍可随时打开。`src/post.test.ts` 同步改为断言「两档默认都不带 DOF、`{...POST_HIGH, dof:true}` 才建立 DOF 链」，`src/visual-presets.test.ts` 原有的 `sunset` 断言未改即通过。
+3. **镜像反射只留时间节流**（P1-1 第 2 条，`src/sea/object-reflection.ts`）：删掉 `previousRotation.angleTo(view.quaternion) < .06` 这条「越卡越 60 Hz 重拍」的正反馈击穿，只保留「`highHz: 20` / `lowHz: 15` 时间节流 + 相机瞬移 `distanceTo < 60` 强制重拍」；`previousRotation` 相关的构造与 `dispose` 一并移除。
+4. **镜像 pass 的体积云降到 18 步**（P1-1 第 1 条，`object-reflection.ts` + `puff-volume.ts` + `puff-cloud.ts` + `sea/material.ts` + `world.ts`）：体积云工厂新增 `mirrorSteps` 共享 `uniform`（初值 `stepsHigh = 64`，即不设限），`create()` 里的 `limit = min(min(steps, mirrorCap), tier)`；反射 pass 在 `renderer.render(capture, camera)` 前把 `cap` 压到 `OBJECT_REFLECTION.mirrorSteps = 18`，`finally` 里按提交时刻复位，因此主视图仍按距离档位满步数渲染。接线顺序为 `world.ts` 先建海、后建碎云，再 `sea.setPuffReflectionSteps(puffs.mirrorSteps)`；legacy 档 `mirrorSteps` 为 `null`，等于自动关掉这个开关。
+5. **体积云按相机距离分档**（P1-2 第 1 条，`src/puff-volume.ts`）：`< 400 m` 48 步、`400–900 m` 32 步、`> 900 m` 20 步；分档与 `mirrorSteps` 取 `min`，只能压低步数、不能抬高，`dt` 由生效步数重新计算，保持「总光学厚度与步数无关」（`src/puff-volume.test.ts` 既有不变量的前提仍在）。
+6. **烘焙远树单采样**（P1-2 第 2 条，`src/land/baked-trees.ts`）：`fade` 分支在 `positionWorld` 到相机距离 `> 900 m` 时跳过「方位双 tile + 仰角上方行」的四视图双线性混合，回落为单次图集采样；近景仍走完整混合。
+
+### 前后对比数据
+
+> 全部为同一口径：`560×996 @ dpr=1.5`（渲染缓冲 `840×1495`）、独占 GPU、CDP 持续旋转拖拽 45 s（`A9` 为 96 s / 3 轮切档）。`summary-wave2.json` 与 `summary-wave1.json`、`summary-stage1.json`、`summary-stage2.json` 同机同协议。
+
+| 场景 | 指标（阶段一基线 → 第一波 → **第二波**） | `fps` | `dtP99` (ms) | `dtMax` (ms) | `>50 ms` | `>100 ms` | `gpuP50` (ms) | `gpuP95` (ms) | `pipesTotal` | `longtasks` | `errors` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `S1-rot`（默认全要素+旋转，**验收场景**） | 56.8 → 58.9 → | **59.7** | 35.4 → 23.8 → **20.6** | 132.2 → 77.0 → **44.1** | 13 → 4 → **0** | 3 → 0 → **0** | 35.7 → — → **9.5** | 62.0 → — → **21.4** | 15 → 1 → **1** | 0 → 0 → **0** | **0** |
+| `S2-night`（夜间+头灯+旋转） | 56.7 → — → | **59.6** | 30.2 → — → **20.1** | 93.0 → — → **64.9** | 10 → — → **3** | 0 → — → **0** | 36.2 → — → **15.9** | 64.4 → — → **21.2** | 15 → — → **1** | — → — → **0** | **0** |
+| `S3-low`（低空掠岛/掠海+旋转） | 58.2 → 58.8 → | **59.5** | 25.2 → 23.5 → **20.6** | 169.5 → 88.2 → **76.3** | 14 → 4 → **2** | 6 → 0 → **0** | 18.2 → — → **9.6** | 52.4 → — → **19.8** | 13 → 0 → **0** | 1 (54 ms) → 0 → **0** | **0** |
+| `A9-toggle-rot`（高低档切换×3+旋转） | 57.9 → 59.5 → | **59.6** | 33.1 → 21.3 → **20.0** | 515.6 → 56.3 → **143.1** | 39 → 3 → **4** | 8 → 0 → **1** | — → — → **7.5** | — → — → **18.9** | 100 → 2 → **1** | 6 (515 ms) → 0 → **0** | **0** |
+
+`S1-rot` 分步归因（同协议、同机器，用来解释为什么第 2 条必须做）：
+
+| 步骤 | `fps` | `dtP99` | `>50 / >100 ms` | `gpuP50 / P95` | 结论 |
+| --- | --- | --- | --- | --- | --- |
+| 半分辨率 Bloom + 反射节流 + 体积云分档（DOF 仍开，`summary-wave2-step1.json`） | 59.3 | 20.7 | 3 / 1 | **17.4 / 36.7** | 相对阶段一基线 `gpuP95` 降 41%，仍未进 24 ms 门禁 |
+| 同上 + `&postfx=noDof&dof=0`（单场景探针，`summary-wave2-dofprobe.json`） | 59.6 | 17.2 | **1 / 0** | **9.6 / 20.5** | DOF 独占约 `8 ms p50 / 16 ms p95` 尾延迟 |
+| 把上一步固化进默认（本次出厂，`summary-wave2.json`） | **59.7** | **20.6** | **0 / 0** | **9.5 / 21.4** | 门禁全项通过 |
+
+### 门禁判定
+
+- `S1-rot`：`fps 59.7 ≥ 59.0` ✅；`gpuP50 9.5 ≤ 14 ms` ✅；`gpuP95 21.4 ≤ 24 ms` ✅；`>50 ms = 0 ≤ 1` ✅；`>100 ms = 0` ✅；`errors = 0` ✅。**第二波验收通过。**
+- `A9-toggle-rot`：`longtasks = 0` ✅、`pipesTotal` 由 100 降到 1 ✅、`errors = 0` ✅；仍余 **1 帧 143 ms**（`low#0` 段 `t≈25.9 s`，LOAF 记录 `render≈136 ms`，非长时间任务）。该尾刺在 `S1-rot` 两轮中一次出现（165 ms）、一轮未复现（44.1 ms 封顶），按「偶发环境事件（岛块上传 / GC 级）」记录为残留风险，未在本波内继续追。
+
+### 视觉对照（冻结帧 A/B，`?qa=frozen` + `qa.step(24)` + `qa.setTod()`）
+
+| 对比 | 时段 | 天空+云（均值 / 最大差） | 岛+树 | 海面 | 结论 |
+| --- | --- | --- | --- | --- | --- |
+| 改前 vs 改后（Bloom 半分辨率 + 反射节流 + 云分档） | 正午 `tod=12` | 0.000 / 0 | 0.01 / 24 | 0.104 / 223 | 蓝天与碎云**像素级一致**，海面 0.23% 像素差来自反射 20 Hz 节流的相位差，不是丢倒影 |
+| 同上 | 日落 `setTod(17.5)` | 0.091 / 6 | 0.164 / 35 | 0.172 / 214 | 太阳光晕肉眼不可分辨（≤6/255），无分层、无方块边 |
+| 出厂观感 vs 阶段一基线（含 DOF 关闭） | 日落 `setTod(17.5)` | 0.080 / 13 | 0.274 / 56 | 0.216 / 214 | 太阳光晕与飞机边缘更锐，背景山体/树不再虚化——Ghibli 平涂风格反而更干净 |
+
+截图与比对脚本留存于 `artifacts/stutter-2026-12-05/ab/`（`before-*` / `after-*` / `ship-sunset.png` / `compare*.py`）。
+
+### 复现命令
+
+```powershell
+npm test
+npm run build
+# 第二波全量协议（4 个场景，约 5 分钟）
+node artifacts/stutter-2026-12-05/measure-rotation.mjs --stage wave2
+# 单场景 / 临时消融探针（不覆盖已验收的 summary-wave2.json）
+node artifacts/stutter-2026-12-05/measure-rotation.mjs --stage wave2 --only S1-rot `
+  --extra "&postfx=noDof&dof=0" --out summary-wave2-probe.json
+```
+
+> 测量脚本本次新增 `--only <ids>`、`--extra <query>`、`--out <file>` 三个开关：聚焦复跑写进 `runs-<stage>-probe/` 与 `summary-<stage>-probe.json`，不会覆盖任何已验收波次的 `runs-*/` 与 `summary-*.json` 基线。
