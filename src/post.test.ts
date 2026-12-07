@@ -192,7 +192,9 @@ describe('post DOF plumbing (2026-12-07 review)', () => {
     // deliberate quality call, not a drive-by edit.
     expect(DOF_SOURCE_SCALE).toBe(0.5);
     const src = postSources['./post.ts'];
-    expect(src).toMatch(/isRTTNode\) \(dofSource as any\)\.setResolutionScale\(DOF_SOURCE_SCALE\)/);
+    // The capture override may move the scale; the shipped default must still be DOF_SOURCE_SCALE.
+    expect(src).toMatch(/parseDofSourceScale[\s\S]{0,160}?\?\?\s*DOF_SOURCE_SCALE/);
+    expect(src).toMatch(/isRTTNode\) \(dofSource as any\)\.setResolutionScale\(dofScale\)/);
   });
 });
 

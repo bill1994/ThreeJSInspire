@@ -375,7 +375,7 @@ node artifacts/stutter-2026-12-05/measure-rotation.mjs --stage wave4 --only S1-r
 - `src/post.ts` 新增 `export const DOF_SOURCE_SCALE = 0.5`，`dofSource` 建好后 `setResolutionScale(DOF_SOURCE_SCALE)`（`isRTTNode` 守卫，防止未来 three 版本把自动缩放从 `RTTNode` 上摘掉后静默失效）。
 - 为什么景深半径不会瘦：`DepthOfFieldNode` 在 `updateBefore` 里用**输入纹理的尺寸**去 `setSize`，并把采样步长算成 `1/size * bokehScale * CoC`（UV 单位）。半分辨率下每 tap 的像素跨度翻倍，合成时再双线性放大回全屏，屏幕上看到的光斑半径不变，变的只是 tap 密度。
 - 实际省下的是：CoC / composite（0.5× → 1/4 像素）、blur64 / blur16 near+far（原本就是半分辨率 → 1/16 像素）、以及输入 RTT 自身的写入带宽。
-- **估算**（未实测）：8 ms → 2.5–3 ms 量级；需要在有采集器的环境下按 §12 协议复测，本节不作为已达成数据。代价是散景采样粒度变粗、前后景交界轻微软化、halo 略增；真要退回全分辨率只改 `DOF_SOURCE_SCALE` 一处。
+- **估算**（未实测）：8 ms → 2.5–3 ms 量级；需要在有采集器的环境下按 §12 协议复测，本节不作为已达成数据。代价是散景采样粒度变粗、前后景交界轻微软化、halo 略增；真要退回全分辨率只改 `DOF_SOURCE_SCALE` 一处。**⚠️ 2026-12-07 实测结果见 §13：8 ms 这个前提没能复现，真实收益是 0.8 ms 量级。**
 - `?dof=0` 的路径不受影响（非 DOF 分支仍走全分辨率的 `litDive`），速度线也仍然可见（§10 第 2 条）。
 - 验证：`npx tsc --noEmit` 0；`npx vitest run` **98 文件 / 946 用例全绿**（新增 1 条钉：`DOF_SOURCE_SCALE === 0.5` 且源码里确有 `setResolutionScale` 调用）；`npm run smoke` ok。GPU 级仍未验。
 
@@ -410,3 +410,27 @@ node artifacts/stutter-2026-12-05/measure-rotation.mjs --stage wave4 --only S1-r
 
 - `npx tsc --noEmit` 0；`npx vitest run` **98 文件 / 951 用例全绿**（新增 5 条钉：两处反射可见性门控、预热 `finally`、`setQuality` 不再 `applyFx`、`PUFF_VOLUME` 不含 `stepsMirror`、`bg-cumulus` 隐藏分支复位 `dirtyPrev`）；`npm run smoke` ok。
 - 未做 GPU 级验证；tile 跨张快照错峰（C 类）未动，等拍板。
+
+## 13. 2026-12-07 半分辨率 DOF 的实机复测（结论：前提不成立，改动保留）
+
+§11 的 8 ms 前提来自 §7 归因表。这次用新写的 `scripts/dof-cost-probe.mjs` 做同会话 A/B：同一页面、同一固定机位、同一 Chrome 实例，只切 `?dof=0` / `?dof=1`（半分辨率）/ `?dof=1&dofscale=1`（全分辨率）。
+
+**协议**：Chrome 158 独立 profile + `--enable-unsafe-webgpu`，Vite 普通 http（`http://127.0.0.1:5173`），`Emulation.setDeviceMetricsOverride({width:570,height:800,deviceScaleFactor:1.5})` → 渲染目标 **675×1201**；场景 `land=archipelago&treelook=baked&tod=12&todspeed=0&pos=40,120,120`。每变体两种测量：`burst`（`qa=frozen` 下连提 60 帧再一次 `onSubmittedWorkDone`，墙钟/帧）与 `live`（真实动画循环采样 12 s 的 rAF 间隔 + 引擎 `frameStats`）。GPU 数取自 `resolveTimestampsAsync('render')`（**注意**：`trackTimestamp` 在管线建成后才打开，只覆盖已挂查询的 pass，因此只采信变体之间的**差值**，不采信绝对值）。
+
+| 变体 | render-pass（单次 resolve） | 相对无 DOF | burst 墙钟/帧 | live fps | live dtP95 |
+|---|---|---|---|---|---|
+| 无 DOF（`?dof=0`） | 5.44 ms | — | 6.72 ms | 60.0 | 20.1 ms |
+| 半分辨率 0.5（shipped） | 5.65 ms | **+0.21 ms** | 6.94 ms | 59.9 | 21.4 ms |
+| 全分辨率 1.0 | 6.42 ms | **+0.98 ms** | 7.14 ms | 60.0 | 21.1 ms |
+
+同一探针在 450×801 下的对照（检验线性度）：3.36 / 3.47 / 3.82 ms —— 全分辨率增量 0.46 → 0.98 ms，像素 0.36 → 0.81 MP，**随像素数线性增长**，说明被量的确实是 DOF 那两个 pass。
+
+**结论**
+
+1. **「DOF 独占 8 ms p50 / 16 ms p95」不能复现**。同一个 Chrome、同一会话里，全分辨率 DOF 只花 **约 1.0 ms**（0.81 MP），半分辨率约 **0.2 ms**。§7 那两行（17.4/36.7 vs 9.6/20.5）与本节差了近一个数量级，最可能是**跨会话采集**：两行来自不同的 drag 片段/热态/时间点，把帧间波动记到了 DOF 头上（同表里「平均 fps 只差 0.3」本身就与 8 ms 的 GPU 差矛盾）。
+2. **半分辨率改动保留**，但改成诚实的收益口径：每帧省 **≈0.8 ms** GPU（按 675×1201 实测；换算到 840×1495 约 1.2–1.5 ms），视觉代价只有散景 tap 密度变粗。它买的是**弱机与移动端的余量**，不是这台机器上的帧率。
+3. **在这台机器上 DOF 不会造成掉帧**：三种配置 live 都是 60.0 fps，引擎 `frameStats` p50 = 16.7 ms（vsync 锁定），GPU 只用了 5.4–6.4 ms。当前瓶颈不在 GPU pass，后面再优化 pass 之前应先量 CPU 提交（`qa.cpuSubmitMs` / burst 墙钟 6.7–7.1 ms/帧已在预算内，但已接近 GPU 时间的一半）。
+4. 新增杠杆 `?dofscale=<0.25..1>`（`src/qa.ts` 的 `parseDofSourceScale` + `src/post.ts` 的 `dofScale`），只为抓拍 A/B；缺省仍是 `DOF_SOURCE_SCALE = 0.5`，`src/post.test.ts` 的钉已相应改成「缺省值 + 覆盖链」两条断言。
+
+**复现**：`node scripts/dof-cost-probe.mjs`（需先起 http dev server 与 9223 Chrome；报告落在 `artifacts/dof-cost-<ts>/report.json`）。
+

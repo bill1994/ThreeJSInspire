@@ -30,6 +30,7 @@
  * compatibility mode (older Android), so SMAA does the anti-aliasing on every device.
  */
 import type * as ThreeNS from 'three/webgpu';
+import { parseDofSourceScale } from './qa';
 
 export interface PostFx {
   bloom: boolean;
@@ -383,7 +384,10 @@ export async function initPost(
   // Half-res input: the bokeh chain is the single most expensive thing in the frame and it is all
   // fill-rate. `setResolutionScale` only reaches the render target of an auto-resized RTTNode, so
   // the guard keeps a future three release from silently turning this into a no-op.
-  if ((dofSource as any).isRTTNode) (dofSource as any).setResolutionScale(DOF_SOURCE_SCALE);
+  // `?dofscale=` overrides it for a capture; the shipped default stays DOF_SOURCE_SCALE.
+  const dofScale = parseDofSourceScale(new URLSearchParams(location.search).get('dofscale'))
+    ?? DOF_SOURCE_SCALE;
+  if ((dofSource as any).isRTTNode) (dofSource as any).setResolutionScale(dofScale);
   const dofNode = dof(dofSource, viewZClamped, focus, focal, bokeh); // ⚠️ dof() is the finished image
   // Without DOF the streak layer still reaches the screen: it is the dive's only feedback.
   const postColor = dofEnabled.lessThan(0.5).select(litDive, dofNode);

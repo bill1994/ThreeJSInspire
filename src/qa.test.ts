@@ -7,6 +7,7 @@ import {
   parseCloudLook,
   parseDebugColor,
   parseDomeVisible,
+  parseDofSourceScale,
   parseHazeLock,
   parseLinearVec3,
   parsePos,
@@ -326,5 +327,18 @@ describe('parseBgForce', () => {
     expect(parseBgForce('Single')).toBeNull();
     expect(parseBgForce('')).toBeNull();
     expect(parseBgForce(null)).toBeNull();
+  });
+});
+
+describe('?dofscale= capture override', () => {
+  it('accepts 0.25..1 and rejects everything else', () => {
+    expect(parseDofSourceScale('0.5')).toBe(0.5);
+    expect(parseDofSourceScale('1')).toBe(1);
+    expect(parseDofSourceScale('0.25')).toBe(0.25);
+    expect(parseDofSourceScale('0.2')).toBeNull();
+    expect(parseDofSourceScale('1.5')).toBeNull();
+    expect(parseDofSourceScale('')).toBeNull();
+    expect(parseDofSourceScale(null)).toBeNull();
+    expect(parseDofSourceScale('abc')).toBeNull();
   });
 });

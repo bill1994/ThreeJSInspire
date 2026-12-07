@@ -304,6 +304,17 @@ export function parseDofEnabled(raw: string | null | undefined): boolean | null 
   return null;
 }
 
+/**
+ * `?dofscale=<0.25..1>` → source-resolution scale override for the DOF chain, else null
+ * (shipped 0.5). Exists so a capture can measure half-res against full-res in one session
+ * instead of comparing two runs across thermal/driver state.
+ */
+export function parseDofSourceScale(raw: string | null | undefined): number | null {
+  if (typeof raw !== 'string' || raw.length === 0) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0.25 && value <= 1 ? value : null;
+}
+
 /** `?cam=<preset|dist,height>` → raw string passthrough (resolved in visual-presets). */
 export function parseCamRaw(raw: string | null | undefined): string | null {
   if (typeof raw !== 'string' || raw.length === 0) return null;
