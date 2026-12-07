@@ -1123,7 +1123,13 @@ export async function initBgCumulus(
       if (sunDir && [sunDir.x, sunDir.y, sunDir.z].every(Number.isFinite) && sunDir.lengthSq() > 1e-9) {
         sunDirLive.copy(sunDir).normalize();
       }
-      if (!visible) return;
+      if (!visible) {
+        // No bakes happen while hidden, so the previous-frame flag is stale by definition. Clear
+        // it, or the first visible frame reads a phantom continuous motion and clamps its own
+        // catch-up cycle to MOVING_STRIPS_CAP.
+        dirtyPrev = false;
+        return;
+      }
       const next: LightState = {
         azDeg: wrap180((Math.atan2(-sunDirLive.x, -sunDirLive.z) * 180) / Math.PI),
         elDeg: (Math.asin(Math.max(-1, Math.min(1, sunDirLive.y))) * 180) / Math.PI,

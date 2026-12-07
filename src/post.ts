@@ -140,15 +140,17 @@ export const POST_HIGH: PostFx = {
 };
 
 /**
- * Free-play post presets (2026-11-13). `sunset` is POST_HIGH plus the DOF the high
- * tier stopped paying for by default (2026-12-05 wave 2) — it stays the shipped
- * sunset frame, so the preset keeps `dof: true` explicitly instead of inheriting.
+ * Free-play post presets (2026-11-13). `sunset` is the shipped frame: it starts from
+ * POST_HIGH, which carries DOF again since 2026-12-07 (wave 2 had dropped it to reach a
+ * cheaper tier; that tier is gone — plan section 10). `dof: true` stays explicit so this
+ * preset names the look it is instead of inheriting it.
  * Discipline travels with the presets, not just the numbers:
  * - threshold stays above the sky non-disc peak (see the budget table above),
  *   so only the sun disc blooms — verified in `sky-color-js.test.ts`;
  * - `glowSoft`/`crisp` are the same graph with retuned knobs, not a new chain;
- * - `noDof` is the honest way to turn DOF off (drops the node via
- *   `presetUsesDof`), instead of zeroing `bokehScale` and paying for blur.
+ * - `noDof` is the honest way to turn DOF off: `presetUsesDof` flips the branch uniform and
+ *   both the DOF node and its source RTT are skipped, instead of zeroing `bokehScale` and
+ *   still paying for the blur.
  */
 export const POST_PRESETS = {
   /** Shipped sunset frame: the flagship DOF look, opted into deliberately. */
@@ -437,12 +439,17 @@ export async function initPost(
     const sizer = dofNode as unknown as { setSize?: (w: number, h: number) => void };
     sizer.setSize?.(Math.max(1, Math.round(size.x)), Math.max(1, Math.round(size.y)));
   };
+  // `finally`: a throw in here would otherwise leave `warmingAll` true forever, and both DOF
+  // passes are gated on it — the frame would keep paying for a warm-up that never finishes.
   warmingAll = true;
-  pipeline.render();
-  syncDofSize();
-  pipeline.needsUpdate = true;
-  pipeline.render();
-  warmingAll = false;
+  try {
+    pipeline.render();
+    syncDofSize();
+    pipeline.needsUpdate = true;
+    pipeline.render();
+  } finally {
+    warmingAll = false;
+  }
 
   return {
     render(): void {
@@ -455,9 +462,9 @@ export async function initPost(
       focus.value = next.focusDistance;
     },
     setQuality(_high: boolean): void {
-      // One tier since 2026-12-07: the lever survives for capture A/B only, and every value
-      // resolves to the shipped preset.
-      applyFx(clampFx(POST_HIGH));
+      // One tier since 2026-12-07. Re-applying POST_HIGH here is now wrong rather than harmless:
+      // it would silently discard `?dof=`/`?postfx=` and any `setFx()` tweak made for a capture.
+      // The tier lever has nothing left to switch, so it switches nothing.
     },
     setFx(partial: Partial<PostFx>): void {
       applyFx(clampFx({ ...fx, ...partial }));

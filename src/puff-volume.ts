@@ -16,8 +16,8 @@ export const PUFF_VOLUME = {
   // stays step-independent (see puff-volume.test.ts).
   stepsNear: 48, stepsMid: 32, stepsFar: 20, nearMetres: 400, midMetres: 900,
   // Mirror capture (P1-1): the water reflection re-marches every cloud into a 288x512 target that
-  // the sea then blurs and tints. `object-reflection` drops the cap for that one render.
-  stepsMirror: 18,
+  // the sea then blurs and tints. Its step cap does not live here: `object-reflection` owns it
+  // (`OBJECT_REFLECTION.mirrorSteps`) and writes it into the uniform this module exposes.
   feather: 0.055,
   extinction: 0.13, exteriorExtinction: 0.42,
   // Art-directed palette tint, separate from opacity: approximate the warmth of the distant bg clouds.

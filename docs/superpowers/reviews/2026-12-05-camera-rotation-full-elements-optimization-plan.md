@@ -378,3 +378,35 @@ node artifacts/stutter-2026-12-05/measure-rotation.mjs --stage wave4 --only S1-r
 - **估算**（未实测）：8 ms → 2.5–3 ms 量级；需要在有采集器的环境下按 §12 协议复测，本节不作为已达成数据。代价是散景采样粒度变粗、前后景交界轻微软化、halo 略增；真要退回全分辨率只改 `DOF_SOURCE_SCALE` 一处。
 - `?dof=0` 的路径不受影响（非 DOF 分支仍走全分辨率的 `litDive`），速度线也仍然可见（§10 第 2 条）。
 - 验证：`npx tsc --noEmit` 0；`npx vitest run` **98 文件 / 946 用例全绿**（新增 1 条钉：`DOF_SOURCE_SCALE === 0.5` 且源码里确有 `setResolutionScale` 调用）；`npm run smoke` ok。GPU 级仍未验。
+
+## 12. 2026-12-07 复核意见的 B 类修复（源码复核版）
+
+外部复核提了一批「需要确认或补记」的条目。逐条对照源码后：3 条已被 §10 的改动消掉，1 条是误报，1 条性质判断要改，其余成立。本节记录成立项的处理。
+
+### 已确认失效（不需修，§10 已覆盖）
+
+- **降档器单窗锁存**：`git log -S'FrameGovernor' -- src/world.ts` 只有引入（`97294df`）与删除（`cfb8245`）；`e673546:src/world.ts` 第 158-171 行正是复核所引的环形窗口代码，当前同区间已是 `initWorld(opts)` 的参数声明。全仓 `degraded|slowRun|ragged|slowFrames|isMobileLike|maxTouchPoints` 零命中；残留的 `userAgent` 只在 `scripts/island-baseline.mjs`、`scripts/sea-probe.mjs` 里记录抓帧环境，不参与档位判断。`main.ts` 的 `world.quality !== lastQuality` 分支永不触发（quality 恒 `'high'`）。
+- **`§6` 的「停用分支不付 pass」**：已由 §10 第 2 条的输入 RTT 门控兑现。
+- **`§7` 云分档口径 / 远树距离判定**：分别改为入口距离与实例级 varying + 过渡带。
+
+### 误报（不动代码）
+
+- **`archipelago.ts` 缺 `clearUpdateRanges`**：three 的两个后端上传后都会自清——WebGL `src/renderers/webgl/WebGLAttributes.js` 在 `bufferSubData` 循环后调 `attribute.clearUpdateRanges()`，WebGPU `src/renderers/webgpu/utils/WebGPUAttributeUtils.js:272` 调 `bufferAttribute.clearUpdateRanges()`。不会累积。`vegetation.ts:297` 的 clear 属多余保险，写法不统一但不构成缺陷。
+
+### 性质修正（只改口径）
+
+- **`continuous` 谓词 = dirty 而非 movingLight**：`bg-cumulus.ts` 的 `continuous` 确实只看 `dirtyPrev && dirtyNow`，但 `cycleStripBudget` 里 `if (!movingLight) return min(8, cap)` 是**有意**把纯调色板渐变也钳到 2 条带/帧——放开到 8 会让每帧多烘 6 条带的 raymarch，为省 ~0.27 s 的色相延迟付这个成本不值。行为保留，口径在注释里写清（`P1-3` 那条注释本就说明是「连续动光」的省法，属命名误导）。
+
+### 实际修复（6 项）
+
+1. **`?sea=0` 下的云反射**（`src/sea/material.ts`）：`updateCloudReflection` 补上与 `updateObjectReflection` 相同的 `meshes.some(m=>m.visible)` 门控。此前 `?sea=0` 只停每帧 FFT，CubeCamera 仍每 0.25 s 渲 6 面，`A7-no-sea` 的差值因此不等于「零海成本」。
+2. **`warmingAll` 无 `try/finally`**（`src/post.ts`）：预热块包进 `try`，`finally` 复位。否则预热中任何一次 throw 都会让两个 DOF pass 永久每帧全开（门控条件永远不 return）。
+3. **`PUFF_VOLUME.stepsMirror` 死常量**（`src/puff-volume.ts`）：删除。运行期值来自 `object-reflection.ts` 的 `OBJECT_REFLECTION.mirrorSteps`，每次拍摄写入本模块导出的 uniform；puff 侧的 18 从未生效。
+4. **`setQuality` 覆盖 fx**（`src/post.ts`）：改为空操作。单档位下它没有可切的东西，而原来的 `applyFx(clampFx(POST_HIGH))` 会静默抹掉 `?dof=`/`?postfx=` 与 `setFx()` 的抓拍调整。
+5. **`visible` 早退不复位 `dirtyPrev`**（`src/bg-cumulus.ts`）：隐藏期间不烘焙，早退分支补 `dirtyPrev = false`，否则可见首帧会误判为连续动光、把自己的一圈追平钳到 2 条带/帧。
+6. **三处过期注释**：`post.ts` 的 `sunset` 说明（仍写「高档已停付 DOF」）与 `noDof` 说明（仍写「drops the node」）；`sea/material.ts` 的 `setChopGate` 注释仍提「FrameGovernor 的降档/回升」。
+
+### 验证
+
+- `npx tsc --noEmit` 0；`npx vitest run` **98 文件 / 951 用例全绿**（新增 5 条钉：两处反射可见性门控、预热 `finally`、`setQuality` 不再 `applyFx`、`PUFF_VOLUME` 不含 `stepsMirror`、`bg-cumulus` 隐藏分支复位 `dirtyPrev`）；`npm run smoke` ok。
+- 未做 GPU 级验证；tile 跨张快照错峰（C 类）未动，等拍板。

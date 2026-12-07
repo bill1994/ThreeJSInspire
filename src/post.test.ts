@@ -195,3 +195,18 @@ describe('post DOF plumbing (2026-12-07 review)', () => {
     expect(src).toMatch(/isRTTNode\) \(dofSource as any\)\.setResolutionScale\(DOF_SOURCE_SCALE\)/);
   });
 });
+
+describe('post warm-up and tier lever (2026-12-07 B-class)', () => {
+  const src = (import.meta.glob('./post.ts', { query: '?raw', eager: true, import: 'default' }) as Record<string, string>)['./post.ts'];
+
+  it('clears warmingAll in a finally', () => {
+    // Both DOF passes are gated on warmingAll; a throw mid warm-up used to leave it true forever.
+    expect(src).toMatch(/warmingAll = true;\s*try \{\s*pipeline\.render\(\);/);
+    expect(src).toMatch(/\} finally \{\s*warmingAll = false;\s*\}/);
+  });
+
+  it('keeps the tier lever from clobbering an explicit capture choice', () => {
+    // setQuality used to re-apply POST_HIGH, silently wiping ?dof=/?postfx= and setFx() tweaks.
+    expect(src).not.toMatch(/setQuality\(_high: boolean\): void \{[^}]*applyFx/);
+  });
+});

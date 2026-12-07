@@ -95,3 +95,11 @@ describe('puff volume quality range', () => {
     expect(src).not.toMatch(/const range = T\.length\(origin\)/);
   });
 });
+
+describe('puff volume mirror cap ownership', () => {
+  it('does not carry a second copy of the mirror step count', () => {
+    // `object-reflection` owns it (OBJECT_REFLECTION.mirrorSteps) and writes the uniform; a copy
+    // here would sit unused and invite a one-sided edit.
+    expect('stepsMirror' in PUFF_VOLUME).toBe(false);
+  });
+});

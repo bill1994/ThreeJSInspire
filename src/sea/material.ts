@@ -1028,7 +1028,7 @@ export async function initSea(
       for (const mesh of meshes) mesh.visible = v;
     },
     setChopGate(on: boolean): void {
-      // 外部 A/B 专用：钉住 c1Gate 不让 FrameGovernor 的降档/回升改写。
+      // 外部 A/B 专用：钉住 c1Gate，不让档位杠杆（setQuality / qa.setQuality）改写。
       // 如果当前 highQuality 的隐含门值与 on 冲突，打 warn 方便定位。
       chopOverride = on;
       if (on !== highQuality) {
@@ -1064,6 +1064,9 @@ export async function initSea(
     setNightCloudReflection(on: boolean): void { cloudReflection.night.value = on ? 1 : 0; },
     setCloudReflection(on: boolean): void { cloudReflection.stage.value = on ? 1 : 0; },
     updateCloudReflection(scene: THREE.Scene, camera: THREE.Vector3, time: number): void {
+      // Same gate as the object reflection above: with the sea hidden (`?sea=0`) there is nothing
+      // for the cube camera to reflect into, and it would still render six faces every interval.
+      if (!meshes.some(mesh=>mesh.visible)) return;
       cloudReflection.update(scene, camera, time);
     },
     get reflectionCaptures(): number { return cloudReflection.captures; },

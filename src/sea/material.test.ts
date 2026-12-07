@@ -245,3 +245,14 @@ describe('sea material C1 stride resets', () => {
     expect(src).toMatch(/if \(v\) c1Tick = 0;/);
   });
 });
+
+describe('sea reflection visibility gates (2026-12-07 B-class)', () => {
+  const src = sources['./material.ts'] as string;
+
+  it('skips both reflections when the sea is hidden', () => {
+    // `?sea=0` hides the sea meshes but leaves the story-stage flag alone, so the cloud cube
+    // camera kept rendering six faces every interval with nothing to reflect into.
+    const gates = src.match(/meshes\.some\(mesh=>mesh\.visible\)/g) ?? [];
+    expect(gates.length).toBe(2);
+  });
+});

@@ -573,3 +573,13 @@ describe('软边 alpha 只在本云包围球内成立', () => {
     expect(veilAlpha(4, 3, true)).toBe(0);
   });
 });
+
+describe('bg cumulus hidden-branch bookkeeping (2026-12-07 B-class)', () => {
+  const src = (import.meta.glob('./bg-cumulus.ts', { query: '?raw', eager: true, import: 'default' }) as Record<string, string>)['./bg-cumulus.ts'];
+
+  it('drops the stale dirty flag while hidden', () => {
+    // No bakes happen while hidden; leaving dirtyPrev true made the first visible frame clamp its
+    // own catch-up cycle to MOVING_STRIPS_CAP as if it were mid-transition.
+    expect(src).toMatch(/if \(!visible\) \{[^}]*dirtyPrev = false;[^}]*\}/s);
+  });
+});
