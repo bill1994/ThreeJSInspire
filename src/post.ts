@@ -204,14 +204,17 @@ export function resolvePostPreset(name: string | null | undefined): PostFx {
 export const DOF_FAR_VIEW_Z = -180;
 
 /**
- * Resolution scale of the DOF input RTT. Half res on purpose: at 840x1495 the
- * CoC + 64-tap + 16-tap bokeh chain cost ~8 ms p50 / ~16 ms p95 on the rdna-1
- * iGPU (plan section 7), and every pass in it is bandwidth-bound. `dof()` sizes
- * its own targets from this texture and derives its sample offsets from
- * 1/size in UV units, so the apparent bokeh radius is unchanged - only the tap
- * resolution drops, and the composite upsamples it bilinearly.
+ * Resolution scale of the DOF input RTT. Full res is the shipped default: the
+ * 2026-12-07 probe (plan section 13) measured the whole CoC + 64-tap + 16-tap
+ * chain at ~1.0 ms of render pass at 675x1201, and the frame is vsync-bound
+ * with the GPU using barely a third of its budget, so the half-res sampling
+ * granularity bought nothing that was visible. The earlier ~8 ms estimate came
+ * from a cross-session attribution and did not reproduce. `?dofscale=0.5` keeps
+ * the cheaper variant available for weak GPUs; `dof()` derives its sample
+ * offsets from 1/size in UV units, so lowering this only coarsens tap density
+ * and leaves the apparent bokeh radius alone.
  */
-export const DOF_SOURCE_SCALE = 0.5;
+export const DOF_SOURCE_SCALE = 1;
 
 /** `?post=0` turns the whole pipeline off; everything else leaves it on. */
 export function usePost(search: string): boolean {
@@ -381,10 +384,10 @@ export async function initPost(
   // only `autoUpdate === false` short-circuits), so gating the DOF node alone left a whole-screen
   // pass running every frame at a tier whose output never sampled it.
   const dofSource = convertToTexture(litDive);
-  // Half-res input: the bokeh chain is the single most expensive thing in the frame and it is all
-  // fill-rate. `setResolutionScale` only reaches the render target of an auto-resized RTTNode, so
-  // the guard keeps a future three release from silently turning this into a no-op.
-  // `?dofscale=` overrides it for a capture; the shipped default stays DOF_SOURCE_SCALE.
+  // Source scale for the bokeh chain. Shipped at 1 (see DOF_SOURCE_SCALE); `?dofscale=` lowers it
+  // for a capture or a weak GPU. `setResolutionScale` only reaches the render target of an
+  // auto-resized RTTNode, so the guard keeps a future three release from silently no-op'ing this.
+  // `?dofscale=` wins over the shipped default; capture-only, never a quality tier.
   const dofScale = parseDofSourceScale(new URLSearchParams(location.search).get('dofscale'))
     ?? DOF_SOURCE_SCALE;
   if ((dofSource as any).isRTTNode) (dofSource as any).setResolutionScale(dofScale);

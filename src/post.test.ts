@@ -186,11 +186,11 @@ describe('post DOF plumbing (2026-12-07 review)', () => {
     expect(postSources['./post.ts']).toMatch(/select\(litDive, dofNode\)/);
   });
 
-  it('feeds the DOF chain from a half-res source', () => {
-    // The bokeh passes are fill-rate bound; half res cuts the heavy 64/16-tap passes 4x while the
-    // UV-derived sample offsets keep the apparent blur radius. A scale other than 0.5 is a
-    // deliberate quality call, not a drive-by edit.
-    expect(DOF_SOURCE_SCALE).toBe(0.5);
+  it('feeds the DOF chain from a full-res source by default', () => {
+    // Measured 2026-12-07 (plan section 13): the whole bokeh chain is ~1 ms of render pass at
+    // 675x1201 and the frame is vsync-bound, so half res bought nothing visible. A scale other
+    // than 1 is a deliberate weak-GPU call, not a drive-by edit.
+    expect(DOF_SOURCE_SCALE).toBe(1);
     const src = postSources['./post.ts'];
     // The capture override may move the scale; the shipped default must still be DOF_SOURCE_SCALE.
     expect(src).toMatch(/parseDofSourceScale[\s\S]{0,160}?\?\?\s*DOF_SOURCE_SCALE/);

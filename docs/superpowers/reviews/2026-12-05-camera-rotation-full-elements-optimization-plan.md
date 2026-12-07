@@ -375,7 +375,7 @@ node artifacts/stutter-2026-12-05/measure-rotation.mjs --stage wave4 --only S1-r
 - `src/post.ts` 新增 `export const DOF_SOURCE_SCALE = 0.5`，`dofSource` 建好后 `setResolutionScale(DOF_SOURCE_SCALE)`（`isRTTNode` 守卫，防止未来 three 版本把自动缩放从 `RTTNode` 上摘掉后静默失效）。
 - 为什么景深半径不会瘦：`DepthOfFieldNode` 在 `updateBefore` 里用**输入纹理的尺寸**去 `setSize`，并把采样步长算成 `1/size * bokehScale * CoC`（UV 单位）。半分辨率下每 tap 的像素跨度翻倍，合成时再双线性放大回全屏，屏幕上看到的光斑半径不变，变的只是 tap 密度。
 - 实际省下的是：CoC / composite（0.5× → 1/4 像素）、blur64 / blur16 near+far（原本就是半分辨率 → 1/16 像素）、以及输入 RTT 自身的写入带宽。
-- **估算**（未实测）：8 ms → 2.5–3 ms 量级；需要在有采集器的环境下按 §12 协议复测，本节不作为已达成数据。代价是散景采样粒度变粗、前后景交界轻微软化、halo 略增；真要退回全分辨率只改 `DOF_SOURCE_SCALE` 一处。**⚠️ 2026-12-07 实测结果见 §13：8 ms 这个前提没能复现，真实收益是 0.8 ms 量级。**
+- **估算**（未实测）：8 ms → 2.5–3 ms 量级；需要在有采集器的环境下按 §12 协议复测，本节不作为已达成数据。代价是散景采样粒度变粗、前后景交界轻微软化、halo 略增；真要退回全分辨率只改 `DOF_SOURCE_SCALE` 一处。**⚠️ 2026-12-07 实测结果见 §13：8 ms 这个前提没能复现，真实收益是 0.8 ms 量级；同日晚按主人拍板切回全分辨率，见 §14。**
 - `?dof=0` 的路径不受影响（非 DOF 分支仍走全分辨率的 `litDive`），速度线也仍然可见（§10 第 2 条）。
 - 验证：`npx tsc --noEmit` 0；`npx vitest run` **98 文件 / 946 用例全绿**（新增 1 条钉：`DOF_SOURCE_SCALE === 0.5` 且源码里确有 `setResolutionScale` 调用）；`npm run smoke` ok。GPU 级仍未验。
 
@@ -434,3 +434,13 @@ node artifacts/stutter-2026-12-05/measure-rotation.mjs --stage wave4 --only S1-r
 
 **复现**：`node scripts/dof-cost-probe.mjs`（需先起 http dev server 与 9223 Chrome；报告落在 `artifacts/dof-cost-<ts>/report.json`）。
 
+
+## 14. 2026-12-07 切回全分辨率 DOF 源
+
+§13 量出全分辨率 DOF 只花 ≈1.0 ms、半分辨率 ≈0.2 ms，且这台机器三种配置都是 60.0 fps。按主人拍板「既然没影响到就切回全分辨率」：
+
+- `src/post.ts`：`DOF_SOURCE_SCALE` 由 `0.5` 改为 `1`（注释改写，把 §13 的实测数写进声明处，避免下一个读者又被 §7 的 8 ms 带走）。
+- `?dofscale=0.5` 保留为**弱机/抓拍**杠杆：`parseDofSourceScale` + `setResolutionScale(dofScale)` 的链路不动，缺省值变成 1。
+- `src/post.test.ts` 的钉改名并改成 `expect(DOF_SOURCE_SCALE).toBe(1)`，理由注释换成 §13 的实测口径。
+- 视觉上变好的是散景采样粒度（tap 密度翻倍），半径与整体观感不变；代价是每帧多 ≈0.8 ms GPU，当前余量足够。
+- 验证：`npx tsc --noEmit` 0；`npx vitest run` 全绿。
