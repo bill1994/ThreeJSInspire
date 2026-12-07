@@ -12,19 +12,19 @@
  *   `renderOutput()` is the FXAA recipe — running the edge detector on already-encoded pixels
  *   softens every edge in the frame.
  *
- * Both tiers share ONE graph. Depth of field is the only optional step, and it is selected by a
- * uniform rather than by swapping graphs: zeroing `bokehScale` only collapses the blur taps onto
- * a single texel, the CoC pass, both half-res blur passes and the composite all still run, so the
- * low tier has to leave the node out of the *evaluated* chain — but rebuilding the graph to do it
+ * ONE graph, one tier (2026-12-07). Depth of field is the only optional step, and it is selected
+ * by a uniform rather than by swapping graphs: zeroing `bokehScale` only collapses the blur taps
+ * onto a single texel — the CoC pass, both half-res blur passes and the composite all still run —
+ * so opting out has to leave the node out of the *evaluated* chain. Rebuilding the graph to do it
  * makes `RenderPipeline` re-record the whole scene, which cost 515 ms the first time a rotation
- * run crossed a tier boundary (stage-2 `A9`). The `dofEnabled` uniform picks `lit` (no DOF) or
- * `dofNode` (the finished image) and the unselected branch's `updateBefore` is skipped, so no
- * pass is paid for and nothing is recompiled.
+ * run crossed a tier boundary (stage-2 `A9`). The `dofEnabled` uniform picks `litDive` (no DOF)
+ * or `dofNode` (the finished image) and both the DOF node's and its input RTT's `updateBefore`
+ * are skipped, so neither pass is paid for and nothing is recompiled.
  *
- * Bloom is one node at half resolution for both tiers (2026-12-05 P0-2). The old desktop branch
+ * Bloom is one node at half resolution (2026-12-05 P0-2). The old desktop branch
  * sampled `840x1495` — the full drawing buffer — for every mip of the down/up chain, which was
  * several ms of fill for a soft halo the eye cannot resolve; 0.5 puts it at a quarter of the
- * pixels and, unlike two competing nodes, a tier switch never has to touch a render target.
+ * pixels.
  *
  * `pass()` with `samples: 0` because `antialias: true` is silently zeroed in WebGPU
  * compatibility mode (older Android), so SMAA does the anti-aliasing on every device.
@@ -129,26 +129,14 @@ export const POST_HIGH: PostFx = {
   bloomStrength: 0.7,
   bloomRadius: 0.6,
   bloomThreshold: 0.82,
-  // 2026-12-05 (wave 2, P0-2): the high tier no longer pays for DOF by default.
-  // Measured on the 840x1495 rotating-camera gate, halved bloom + the throttled
-  // reflection took gpu to 17.4/36.7 ms (p50/p95) but missed the 14/24 ms gate;
-  // dropping the DepthOfFieldNode alone landed 9.6/20.5 ms with fps 59.6 and one
-  // frame over 50 ms. `?dof=1` and the `sunset`/`crisp` presets still turn it on
-  // for a flagship desktop where the extra ~16 ms of tail latency is affordable.
-  dof: false,
+  // 2026-12-07 (single tier): DOF is back on by default. Wave 2 turned it off to buy the
+  // rotating-camera gate (~16 ms of tail), but with the low tier retired there is no
+  // cheaper picture to fall back to, and the authored sunset frame is the DOF one — so the
+  // shipped look keeps it. `?dof=0` and the `noDof`/`glowSoft` presets still opt out.
+  dof: true,
   focusDistance: 34,
   focalLength: 420,
   bokehScale: 1.1,
-};
-
-/** Mobile budget: half-resolution bloom, no depth of field — blur is the first thing to cut. */
-export const POST_LOW: PostFx = {
-  ...POST_HIGH,
-  bloomStrength: 0.55,
-  bloomRadius: 0.55,
-  bloomThreshold: 0.85,
-  dof: false,
-  bokehScale: 0.6,
 };
 
 /**
@@ -315,7 +303,7 @@ export async function initPost(
   // (main → post) before `renderer.ts` can fall back to the classic WebGLRenderer. The addons
   // belong to the same build, so they load together.
   const THREE = await import('three/webgpu');
-  const { Fn, If, pass, uniform, uv, vec2, smoothstep, screenSize } =
+  const { Fn, If, pass, uniform, uv, vec2, smoothstep, screenSize, convertToTexture } =
     await import('three/tsl');
   const { bloom } = await import('three/addons/tsl/display/BloomNode.js');
   const { dof } = await import('three/addons/tsl/display/DepthOfFieldNode.js');
@@ -361,7 +349,6 @@ export async function initPost(
   let warmingAll = false;
   const dofEnabled = uniform(runDof ? 1 : 0);
 
-  const lit = color.add(glow);
   const litDive = streaked.add(glow); // ⚠️ bloom() is only the glow
 
   // Uniforms, not constants: focus follows the aircraft and quality switching retunes these
@@ -376,8 +363,14 @@ export async function initPost(
   // Task 8: clamp far viewZ so the cloud deck cannot hit max CoC. viewZ.max (not min):
   // far viewZ is more negative, the lower bound clips it back to DOF_FAR_VIEW_Z.
   const viewZClamped = viewZ.max(DOF_FAR_VIEW_Z);
-  const dofNode = dof(litDive, viewZClamped, focus, focal, bokeh); // ⚠️ dof() is the finished image
-  const postColor = dofEnabled.lessThan(0.5).select(lit, dofNode);
+  // `dof()` would wrap the input itself; wrapping it here keeps the full-resolution RTT under
+  // our control. An RTTNode updates on `updateBefore` regardless of whether anything samples
+  // it (`RTTNode.js`: only `autoUpdate === false` short-circuits), so gating the DOF node alone
+  // left a whole-screen pass running every frame at a tier whose output never sampled it.
+  const dofSource = convertToTexture(litDive);
+  const dofNode = dof(dofSource, viewZClamped, focus, focal, bokeh); // ⚠️ dof() is the finished image
+  // Without DOF the streak layer still reaches the screen: it is the dive's only feedback.
+  const postColor = dofEnabled.lessThan(0.5).select(litDive, dofNode);
   const antialiased = smaa(postColor); // linear-space filter; pipeline transforms afterwards
   await smaaTexturesReady([antialiased]);
 
@@ -385,6 +378,12 @@ export async function initPost(
   (dofNode as any).updateBefore = (frame: any) => {
     if (!warmingAll && !runDof) return;
     return origDofUpdate(frame);
+  };
+  // Same guard for the input RTT: a skipped tier must not pay for the source pass either.
+  const origSourceUpdate = (dofSource as any).updateBefore.bind(dofSource);
+  (dofSource as any).updateBefore = (frame: any) => {
+    if (!warmingAll && !runDof) return;
+    return origSourceUpdate(frame);
   };
 
   pipeline.outputNode = antialiased;
@@ -441,8 +440,10 @@ export async function initPost(
       fx = next;
       focus.value = next.focusDistance;
     },
-    setQuality(high: boolean): void {
-      applyFx(clampFx(high ? POST_HIGH : POST_LOW));
+    setQuality(_high: boolean): void {
+      // One tier since 2026-12-07: the lever survives for capture A/B only, and every value
+      // resolves to the shipped preset.
+      applyFx(clampFx(POST_HIGH));
     },
     setFx(partial: Partial<PostFx>): void {
       applyFx(clampFx({ ...fx, ...partial }));
@@ -451,6 +452,7 @@ export async function initPost(
       // `RenderPipeline.dispose()` frees only its quad material; every node owns render targets.
       scenePass.dispose();
       glow.dispose();
+      dofSource.dispose();
       dofNode.dispose();
       antialiased.dispose();
       pipeline.dispose();

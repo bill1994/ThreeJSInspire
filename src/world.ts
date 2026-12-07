@@ -1,6 +1,6 @@
 /**
  * World composition — owns the FFT sea, the near-field puff clouds and the
- * adaptive-quality governor.
+ * single graphics tier they all run at.
  *
  * The sea came back on 2026-11-07 as the stylized FFT ocean (plan
  * `2026-11-06-stylized-fft-ocean.md`): mounted through a dynamic `import()`
@@ -79,114 +79,11 @@ export interface WorldHandles {
   setInterior(inCloud01: number, cam: { x: number; y: number; z: number }): void;
 }
 
-/** Above this frame time a frame counts as slow. */
-export const SLOW_FRAME_MS = 24;
-/** Consecutive slow frames before the world steps its quality down. */
-export const SLOW_FRAME_LIMIT = 60;
 /**
- * P2-3: sliding window (frames) that catches jitter too ragged to hold a clean
- * run. A 30/60 alternation resets `slowRun` on every 16.7 ms frame, so the
- * consecutive rule never fires and the tier stays high while every other
- * presented frame misses vsync.
+ * Frame delta ceiling (a tab restore must not teleport the animation).
+ * Also the clamp the camera rigs share.
  */
-export const SLOW_WINDOW_FRAMES = 120;
-/** Frame time that counts toward the window's slow share (tighter than the run rule). */
-export const SLOW_RATIO_MS = 22;
-/** Slow share of a full window that steps quality down. */
-export const SLOW_RATIO = 0.35;
-/** Frame delta ceiling (a tab restore must not teleport the animation). */
 export const MAX_DT = 0.1;
-
-/**
- * Adaptive-quality governor. Pure and dependency-free so the step-down rule is
- * unit-testable without a renderer.
- */
-export class FrameGovernor {
-  readonly slowFrameMs: number;
-  readonly slowFrameLimit: number;
-  readonly maxDt: number;
-  readonly windowFrames: number;
-  readonly slowRatioMs: number;
-  readonly slowRatio: number;
-
-  private slowRun = 0;
-  private degradedFlag = false;
-  /** Ring of 1/0 slow flags; `windowHead` is the next slot to overwrite. */
-  private readonly window: Uint8Array;
-  private windowHead = 0;
-  private windowFill = 0;
-  private slowInWindow = 0;
-
-  constructor(
-    options: {
-      slowFrameMs?: number;
-      slowFrameLimit?: number;
-      maxDt?: number;
-      windowFrames?: number;
-      slowRatioMs?: number;
-      slowRatio?: number;
-    } = {},
-  ) {
-    this.slowFrameMs = options.slowFrameMs ?? SLOW_FRAME_MS;
-    this.slowFrameLimit = options.slowFrameLimit ?? SLOW_FRAME_LIMIT;
-    this.maxDt = options.maxDt ?? MAX_DT;
-    this.windowFrames = Math.max(1, Math.trunc(options.windowFrames ?? SLOW_WINDOW_FRAMES));
-    this.slowRatioMs = options.slowRatioMs ?? SLOW_RATIO_MS;
-    this.slowRatio = options.slowRatio ?? SLOW_RATIO;
-    this.window = new Uint8Array(this.windowFrames);
-  }
-
-  /** Records one frame and returns the sanitised delta in seconds. */
-  tick(dtSeconds: number): number {
-    const finite = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 0;
-    const clamped = Math.min(finite, this.maxDt);
-    const ms = clamped * 1000;
-
-    // A zero delta is a paused/restored tab, not a frame: it neither extends nor
-    // resets either rule (letting it reset the run would hide a real hitch).
-    if (ms > 0) {
-      if (ms > this.slowFrameMs) this.slowRun += 1;
-      else this.slowRun = 0;
-
-      const slowEntry = ms > this.slowRatioMs ? 1 : 0;
-      if (this.windowFill === this.window.length) this.slowInWindow -= this.window[this.windowHead];
-      else this.windowFill += 1;
-      this.window[this.windowHead] = slowEntry;
-      this.windowHead = (this.windowHead + 1) % this.window.length;
-      this.slowInWindow += slowEntry;
-
-      if (!this.degradedFlag) {
-        const ragged =
-          this.windowFill >= this.window.length && this.slowInWindow / this.windowFill >= this.slowRatio;
-        if (this.slowRun >= this.slowFrameLimit || ragged) this.degradedFlag = true;
-      }
-    }
-
-    return clamped;
-  }
-
-  /** True once the quality tier has been dropped (never flips back on its own). */
-  get degraded(): boolean {
-    return this.degradedFlag;
-  }
-
-  get slowFrames(): number {
-    return this.slowRun;
-  }
-}
-
-/** Touch-first mobile detection; pure so it can be tested directly. */
-export function isMobileLike(userAgent: string, maxTouchPoints: number): boolean {
-  if (/Mobi|Android|iPhone|iPad|iPod|Windows Phone/i.test(userAgent)) return true;
-  // iPadOS reports a desktop UA but exposes a touch-capable Macintosh.
-  if (/Macintosh/i.test(userAgent) && maxTouchPoints > 1) return true;
-  return false;
-}
-
-function readIsMobileLike(): boolean {
-  const nav = (globalThis as { navigator?: { userAgent?: string; maxTouchPoints?: number } }).navigator;
-  return isMobileLike(nav?.userAgent ?? '', nav?.maxTouchPoints ?? 0);
-}
 
 /**
  * 启动条文案：`['sky', ...].join(' + ')`。天穹是启动前提（main 里 TSL 天穹不在
@@ -258,7 +155,6 @@ export async function initWorld(
     onBgVisibilityChange?: (visible: boolean) => void;
   },
 ): Promise<WorldHandles> {
-  const governor = new FrameGovernor();
   const sunDir = new THREE.Vector3(SUN_POSITION[0], SUN_POSITION[1], SUN_POSITION[2]).normalize();
 
   let headlight: Awaited<ReturnType<typeof initHeadlight>> | null = null;
@@ -340,9 +236,10 @@ export async function initWorld(
     puffs?.setQuality?.(high);
   };
 
-  // Mobile is the primary target for the cheap path: start there instead of
-  // burning a second on frames before the governor notices.
-  if (readIsMobileLike()) applyQuality(false);
+  // One tier. The auto step-down (consecutive-slow run and, later, the ragged 30/60 window) is
+  // gone: the low tier no longer exists, so degrading had nothing to degrade to. `applyQuality`
+  // stays as the explicit capture lever (`qa.setQuality`) and nothing calls it on its own.
+  applyQuality(true);
 
   return {
     get headlight() { return headlight; },
@@ -407,14 +304,8 @@ export async function initWorld(
       bgField?.update(t,camera,view);
       sea?.updateCloudReflection?.(scene,camera,t);
     },
-    update(t: number, dt: number, view?: WorldView): void {
+    update(t: number, _dt?: number, view?: WorldView): void {
       if (disposed) return;
-      governor.tick(dt);
-
-      if (governor.degraded && quality === 'high') {
-        applyQuality(false);
-        console.info('[world] quality stepped down to low');
-      }
 
       const time = Number.isFinite(t) ? t : 0;
       // 太阳方向优先读场景里那盏 DirectionalLight：转灯，云的四档色带跟着转。

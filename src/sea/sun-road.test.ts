@@ -27,10 +27,12 @@ describe('sun road', () => {
     expect(fresnel01(1)).toBeLessThan(fresnel01(0));
   });
 
-  it('keeps each tier one K4 margin under its own bloom threshold', () => {
+  it('keeps the road one K4 margin under the shipped bloom threshold', () => {
+    // 2026-12-07 single tier: there is no low preset any more, so both labels resolve to the
+    // shipped threshold instead of drifting apart.
     expect(roadBudget('high')).toBeCloseTo(0.82 - 0.063, 3);
-    expect(roadBudget('low')).toBeCloseTo(0.85 - 0.063, 3);
-    expect(roadBudget('low')).toBeGreaterThan(roadBudget('high'));
+    expect(roadBudget('low')).toBeCloseTo(0.82 - 0.063, 3);
+    expect(roadBudget('low')).toBe(roadBudget('high'));
   });
 
   it('starts with the tiers aligned until measurement says otherwise', () => {

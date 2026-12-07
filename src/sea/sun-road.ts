@@ -11,7 +11,7 @@
  * bloom threshold sits on the cloud's golden face at 0.820); the thresholds
  * themselves are read from `post.ts`, the single source — never re-typed here.
  */
-import { POST_HIGH, POST_LOW } from '../post';
+import { POST_HIGH } from '../post';
 import { WATER_OPTICS } from './water-shading';
 import { PAINTED_SEA } from './look';
 
@@ -206,9 +206,9 @@ export function sparkleGlint(cont: number, specDot: number, coreGate: number = 1
  * water only (the sky disc deliberately exceeds its own threshold). Exceeding it
  * means lowering `SUN_ROAD.ROAD_PEAK`, never raising `bloomThreshold`.
  */
-export function roadBudget(tier: 'high' | 'low'): number {
-  const threshold = tier === 'high' ? POST_HIGH.bloomThreshold : POST_LOW.bloomThreshold;
-  return threshold - K4_MARGIN;
+export function roadBudget(_tier: 'high' | 'low' = 'high'): number {
+  // Single tier since 2026-12-07: the low preset is gone, so both budgets are the shipped one.
+  return POST_HIGH.bloomThreshold - K4_MARGIN;
 }
 
 /** JS mirror of material.ts's painted road, including AA, quality and speed. */

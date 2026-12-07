@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 
 import {
   POST_HIGH,
-  POST_LOW,
   usePost,
   focusDistanceFor,
   clampFx,
@@ -11,13 +10,11 @@ import {
 } from './post';
 
 describe('post presets', () => {
-  it('keeps bloom in both presets and only the flagship look carries DOF', () => {
-    // 2026-12-05 wave 2: the high tier measured 9.6/20.5 ms (gpu p50/p95) with the
-    // DepthOfFieldNode out of the graph versus 17.4/36.7 ms with it, so DOF is now an
-    // opt-in look (`?dof=1`, the sunset/crisp presets) rather than a default.
-    expect(POST_HIGH.dof).toBe(false);
-    expect(POST_LOW.dof).toBe(false);
-    expect(POST_LOW.bloom).toBe(true);
+  it('ships the DOF look and keeps bloom on the single tier', () => {
+    // 2026-12-07: the low tier retired, so the one shipped picture is the flagship sunset
+    // frame — DOF included. `?dof=0` and the noDof/glowSoft presets remain the opt-outs.
+    expect(POST_HIGH.dof).toBe(true);
+    expect(POST_HIGH.bloom).toBe(true);
   });
 
   it('blooms only the sun disc, never the flat sky', () => {
@@ -29,13 +26,12 @@ describe('post presets', () => {
 });
 
 describe('presetUsesDof', () => {
-  it('skips the whole depth-of-field chain on the low preset', () => {
+  it('leaves the whole depth-of-field chain out when a preset opts out', () => {
     // bokehScale 0 collapses every tap onto one texel: the blur disappears while the CoC pass,
-    // both half-res blur passes and the composite are still paid for every frame. The low tier
+    // both half-res blur passes and the composite are still paid for every frame. Opting out
     // has to leave the node out of the graph, not merely zero its scale.
-    expect(presetUsesDof(POST_HIGH)).toBe(false);
-    expect(presetUsesDof({ ...POST_HIGH, dof: true })).toBe(true);
-    expect(presetUsesDof(POST_LOW)).toBe(false);
+    expect(presetUsesDof(POST_HIGH)).toBe(true);
+    expect(presetUsesDof({ ...POST_HIGH, dof: false })).toBe(false);
     expect(presetUsesDof({ ...POST_HIGH, dof: true, bokehScale: 0 })).toBe(false);
   });
 });
@@ -165,5 +161,27 @@ describe('smaaTexturesReady', () => {
 
   it('tolerates nodes without lookup textures', async () => {
     await expect(smaaTexturesReady([{}, null, undefined])).resolves.toBeUndefined();
+  });
+});
+
+describe('post DOF plumbing (2026-12-07 review)', () => {
+  const postSources = import.meta.glob('./post.ts', {
+    query: '?raw',
+    eager: true,
+    import: 'default',
+  }) as Record<string, string>;
+
+  it('owns the DOF input RTT so a skipped preset pays for neither pass', () => {
+    const src = postSources['./post.ts'];
+    // RTTNode updates on `updateBefore` even when nothing samples it (only `autoUpdate === false`
+    // short-circuits), so gating the DOF node alone left a full-screen pass running every frame.
+    expect(src).toMatch(/const dofSource = convertToTexture\(litDive\)/);
+    expect(src).toMatch(/dof\(dofSource, viewZClamped/);
+    expect(src).toMatch(/const origSourceUpdate = /);
+  });
+
+  it('keeps the dive streak visible when DOF is off', () => {
+    // The streak was only wired into the DOF branch: with DOF off the dive feedback vanished.
+    expect(postSources['./post.ts']).toMatch(/select\(litDive, dofNode\)/);
   });
 });
