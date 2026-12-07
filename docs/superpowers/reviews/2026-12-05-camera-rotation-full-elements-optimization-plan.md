@@ -367,3 +367,14 @@ node artifacts/stutter-2026-12-05/measure-rotation.mjs --stage wave4 --only S1-r
 - `npx tsc --noEmit` 0；`npx vitest run` **98 文件 / 945 用例全绿**（新增 6 条钉：post DOF 输入 RTT 与速度线、material 的 `c1Tick` 归零、puff 入口距离、baked-trees 实例级 + 过渡带）；`npm run smoke` ok。
 - `npx vite build` 在本机被 esbuild 自清临时文件时的 `Access is denied` 挡住（`%TEMP%` 权限 / 杀软）；在未改动的基线上复现同样的失败，属环境问题，未计入本次改动。
 - **仍未做 GPU 级验证**：TSL 图（`ElseIf` 分支、`convertToTexture` 包裹）只过了类型与源码钉，没有实机编译与帧率复测。
+
+## 11. 2026-12-07 DOF 输入改半分辨率
+
+§7 的归因表显示 DOF 独占约 8 ms p50 / 16 ms p95（`S1-rot` 同机同协议：DOF 开 gpuP50/P95 = 17.4/36.7，关 = 9.6/20.5，平均 fps 只差 0.3），而这条链上每个 pass 都是纯填充率。按主人「降一半分辨率」的拍板，把 DOF 输入 RTT 降到 0.5×：
+
+- `src/post.ts` 新增 `export const DOF_SOURCE_SCALE = 0.5`，`dofSource` 建好后 `setResolutionScale(DOF_SOURCE_SCALE)`（`isRTTNode` 守卫，防止未来 three 版本把自动缩放从 `RTTNode` 上摘掉后静默失效）。
+- 为什么景深半径不会瘦：`DepthOfFieldNode` 在 `updateBefore` 里用**输入纹理的尺寸**去 `setSize`，并把采样步长算成 `1/size * bokehScale * CoC`（UV 单位）。半分辨率下每 tap 的像素跨度翻倍，合成时再双线性放大回全屏，屏幕上看到的光斑半径不变，变的只是 tap 密度。
+- 实际省下的是：CoC / composite（0.5× → 1/4 像素）、blur64 / blur16 near+far（原本就是半分辨率 → 1/16 像素）、以及输入 RTT 自身的写入带宽。
+- **估算**（未实测）：8 ms → 2.5–3 ms 量级；需要在有采集器的环境下按 §12 协议复测，本节不作为已达成数据。代价是散景采样粒度变粗、前后景交界轻微软化、halo 略增；真要退回全分辨率只改 `DOF_SOURCE_SCALE` 一处。
+- `?dof=0` 的路径不受影响（非 DOF 分支仍走全分辨率的 `litDive`），速度线也仍然可见（§10 第 2 条）。
+- 验证：`npx tsc --noEmit` 0；`npx vitest run` **98 文件 / 946 用例全绿**（新增 1 条钉：`DOF_SOURCE_SCALE === 0.5` 且源码里确有 `setResolutionScale` 调用）；`npm run smoke` ok。GPU 级仍未验。

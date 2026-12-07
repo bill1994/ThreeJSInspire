@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 
 import {
   POST_HIGH,
+  DOF_SOURCE_SCALE,
   usePost,
   focusDistanceFor,
   clampFx,
@@ -183,5 +184,14 @@ describe('post DOF plumbing (2026-12-07 review)', () => {
   it('keeps the dive streak visible when DOF is off', () => {
     // The streak was only wired into the DOF branch: with DOF off the dive feedback vanished.
     expect(postSources['./post.ts']).toMatch(/select\(litDive, dofNode\)/);
+  });
+
+  it('feeds the DOF chain from a half-res source', () => {
+    // The bokeh passes are fill-rate bound; half res cuts the heavy 64/16-tap passes 4x while the
+    // UV-derived sample offsets keep the apparent blur radius. A scale other than 0.5 is a
+    // deliberate quality call, not a drive-by edit.
+    expect(DOF_SOURCE_SCALE).toBe(0.5);
+    const src = postSources['./post.ts'];
+    expect(src).toMatch(/isRTTNode\) \(dofSource as any\)\.setResolutionScale\(DOF_SOURCE_SCALE\)/);
   });
 });

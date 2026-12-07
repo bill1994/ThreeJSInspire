@@ -200,6 +200,16 @@ export function resolvePostPreset(name: string | null | undefined): PostFx {
  */
 export const DOF_FAR_VIEW_Z = -180;
 
+/**
+ * Resolution scale of the DOF input RTT. Half res on purpose: at 840x1495 the
+ * CoC + 64-tap + 16-tap bokeh chain cost ~8 ms p50 / ~16 ms p95 on the rdna-1
+ * iGPU (plan section 7), and every pass in it is bandwidth-bound. `dof()` sizes
+ * its own targets from this texture and derives its sample offsets from
+ * 1/size in UV units, so the apparent bokeh radius is unchanged - only the tap
+ * resolution drops, and the composite upsamples it bilinearly.
+ */
+export const DOF_SOURCE_SCALE = 0.5;
+
 /** `?post=0` turns the whole pipeline off; everything else leaves it on. */
 export function usePost(search: string): boolean {
   const query = search.startsWith('?') ? search : `?${search}`;
@@ -363,11 +373,15 @@ export async function initPost(
   // Task 8: clamp far viewZ so the cloud deck cannot hit max CoC. viewZ.max (not min):
   // far viewZ is more negative, the lower bound clips it back to DOF_FAR_VIEW_Z.
   const viewZClamped = viewZ.max(DOF_FAR_VIEW_Z);
-  // `dof()` would wrap the input itself; wrapping it here keeps the full-resolution RTT under
-  // our control. An RTTNode updates on `updateBefore` regardless of whether anything samples
-  // it (`RTTNode.js`: only `autoUpdate === false` short-circuits), so gating the DOF node alone
-  // left a whole-screen pass running every frame at a tier whose output never sampled it.
+  // `dof()` would wrap the input itself; wrapping it here keeps the RTT under our control. An
+  // RTTNode updates on `updateBefore` regardless of whether anything samples it (`RTTNode.js`:
+  // only `autoUpdate === false` short-circuits), so gating the DOF node alone left a whole-screen
+  // pass running every frame at a tier whose output never sampled it.
   const dofSource = convertToTexture(litDive);
+  // Half-res input: the bokeh chain is the single most expensive thing in the frame and it is all
+  // fill-rate. `setResolutionScale` only reaches the render target of an auto-resized RTTNode, so
+  // the guard keeps a future three release from silently turning this into a no-op.
+  if ((dofSource as any).isRTTNode) (dofSource as any).setResolutionScale(DOF_SOURCE_SCALE);
   const dofNode = dof(dofSource, viewZClamped, focus, focal, bokeh); // ⚠️ dof() is the finished image
   // Without DOF the streak layer still reaches the screen: it is the dive's only feedback.
   const postColor = dofEnabled.lessThan(0.5).select(litDive, dofNode);
