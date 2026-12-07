@@ -337,3 +337,33 @@ npm run build
 # 采集器就位后：旋转 / ?sea=0 A5 两场景复跑
 node artifacts/stutter-2026-12-05/measure-rotation.mjs --stage wave4 --only S1-rot,A5 --out summary-wave4.json
 ```
+
+## 10. 2026-12-07 复核修复与「单档」定案
+
+四波落地后做了一次独立复核（逐条读代码，不采信文档结论），确认 4 个必改项与若干文档失真；按主人当天的拍板：**保留景深、不再降档（只留最高档）、先存 GitHub 再动手**。
+
+### 结论变更（覆盖前文对应表述）
+
+1. **景深回到默认档**（`src/post.ts` `POST_HIGH.dof`）：§7 关掉 DOF 是为旋转门禁省 ~16 ms 尾延迟，但低档既已退役，就没有「更便宜的画质」可退，而作者定稿的 sunset 帧本身就是带 DOF 的那一张。`?dof=0`、`noDof`、`glowSoft` 仍是显式退出路径。
+2. **降档器整体退场**（`src/world.ts`）：`FrameGovernor`、`SLOW_FRAME_MS`/`SLOW_FRAME_LIMIT`/`SLOW_WINDOW_FRAMES`/`SLOW_RATIO_MS`/`SLOW_RATIO`、`isMobileLike`/`readIsMobileLike` 与移动端开局降档全部删除；`MAX_DT` 保留（相机 rig 共用）。`applyQuality` 与 `setQuality` 只作抓拍 A/B 显式杠杆，无人自动调用。**§9 第 3 条的降档器不再存在，其风险条目随之失效。**
+3. **`POST_LOW` 删除**：`src/sea/sun-road.ts` 的 `roadBudget()` 两种标签都返回 shipped 阈值（`0.82 - K4_MARGIN`），`material.ts` 的 `SUN_ROAD.lowTierGain` 与 `c1Gate` 仍保留为 A/B 杠杆。
+
+### 复核必修项（已修）
+
+1. **体积云步数按包围盒入口距离分档**（`src/puff-volume.ts`）：`range` 从 `T.length(origin)`（相机→云中心）改为 `start.mul(worldPerLocal)`（入口距离）。原口径下，中心在 900 m 外、射线 150 m 就进入的大云会被从 64 步打到 20 步——§7 写的「按包围盒距离分档」在代码里并不成立。
+2. **DOF 输入 pass 也被门控**（`src/post.ts`）：`dof()` 内部会 wrap 一个全分辨率 RTT，`RTTNode.updateBefore` 只看 `autoUpdate`（默认 `true`），因此原先只门控 DOF 节点时，输入 pass 每帧照渲。现在 `dofSource = convertToTexture(litDive)` 自己持有并套同一 `warmingAll/runDof` 守卫；同时把非 DOF 分支改成 `litDive`，俯冲速度线不再随 DOF 关闭而消失（§6「停用分支不付 pass」自此对输入 RTT 成立）。
+3. **C1 隔帧计数在切档/重现时归零**（`src/sea/material.ts`）：`setQuality(true)` 与 `setVisible(true)` 各加 `c1Tick = 0`，避免升档或 `?sea=0` 复显后首帧有 1/2 概率采样陈旧（零初始化）C1。
+4. **远景树 LOD 改按实例判定 + 过渡带**（`src/land/baked-trees.ts`）：原判定逐片元比 `positionWorld` 距离，而一棵 36 m 冠的包围球半径 26 m，同一条 900 m 壳上的相邻像素会落到近/远两条采样路径，冠上留硬缝。现在顶点阶段写 varying `oakViewDistance`（实例中心距离），片元侧 `If(<820).ElseIf(<900 → 近/远 mix).Else(远)`，tap 数渐变；`FAR_TREE_SAMPLE` 注释里「只剩几个像素」的错误口径一并订正（60° FOV 下 900 m 仍 40–57 px，真实理由是采样次数而非像素数）。
+
+### 复核留下但本次未动的项（低优先，留档）
+
+- 波三 tile 快照错峰（`src/bg-cumulus.ts` `publishTile` 触发的整圈 6 面拷贝）、`continuous` 谓词用 dirty 而非 `movingLight`（`cycleStripBudget`）。
+- `?sea=0` 下 `updateCloudReflection` 仍无可见性门控（`src/sea/material.ts` 的 `updateCloudReflection`、`src/world.ts` 的 `updateBgView`）。
+- `warmingAll` 无 `try/finally`（`src/post.ts` 预热段）；`puff-volume.ts` 的 `PUFF_VOLUME.stepsMirror` 为死常量；`setQuality` 会覆盖 `?dof=1`；`archipelago` 的 `clearUpdateRanges`；波三早退不复位 `dirtyPrev`。
+- 文档失真：§7 A/B「像素级一致」自相矛盾；§9「C1 只喂亚米级 chop」不成立（C1 是 32–128 m 级 + fine octave，贡献半个法线斜率）；§9「45–54 fps 更早降档」实际门槛是稳态 ≤45.45 fps 或 35% 慢帧；§5 验收未把 `A9` 残留标为「已接受」。
+
+### 验证（2026-12-07，本机）
+
+- `npx tsc --noEmit` 0；`npx vitest run` **98 文件 / 945 用例全绿**（新增 6 条钉：post DOF 输入 RTT 与速度线、material 的 `c1Tick` 归零、puff 入口距离、baked-trees 实例级 + 过渡带）；`npm run smoke` ok。
+- `npx vite build` 在本机被 esbuild 自清临时文件时的 `Access is denied` 挡住（`%TEMP%` 权限 / 杀软）；在未改动的基线上复现同样的失败，属环境问题，未计入本次改动。
+- **仍未做 GPU 级验证**：TSL 图（`ElseIf` 分支、`convertToTexture` 包裹）只过了类型与源码钉，没有实机编译与帧率复测。
