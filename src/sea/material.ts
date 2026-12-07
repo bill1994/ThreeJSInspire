@@ -1008,6 +1008,9 @@ export async function initSea(
       // UNLESS an external caller (e.g. ?sea=nochop) has pinned the chop gate:
       // then we only touch tierGain and leave c1Gate alone (chopOverride 守卫).
       highQuality = high;
+      // The stride parks C1 on odd ticks; a tier switch must not present that
+      // stale (or, from `?sea=0`, zero-initialised) cascade on its first frame.
+      if (high) c1Tick = 0;
       cloudReflection.setQuality(high);
       objectReflection.setQuality(high);
       const gain = high ? 1.0 : SUN_ROAD.lowTierGain;
@@ -1019,6 +1022,9 @@ export async function initSea(
     },
     setVisible(v: boolean): void {
       visible = v;
+      // Re-shown sea: dispatch C1 on the first visible frame instead of waiting
+      // out the stride's odd tick (the texture may be a frame old, or never written).
+      if (v) c1Tick = 0;
       for (const mesh of meshes) mesh.visible = v;
     },
     setChopGate(on: boolean): void {

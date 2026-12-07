@@ -235,3 +235,13 @@ it('vertex C1 no longer samples at full resolution (fine-octave plan Task 3)', (
   expect(src).not.toMatch(/texture\(opts\.chop1, uv1\)\.level\(0\)/);
   expect(src).toMatch(/C1_VERTEX_MIP_LOD/);
 });
+
+describe('sea material C1 stride resets', () => {
+  it('re-dispatches the strided C1 cascade when the tier or visibility flips', () => {
+    const src = sources['./material.ts'];
+    // c1Tick parks C1 on odd ticks; a tier switch or a re-shown sea must not present a stale
+    // (or, from `?sea=0`, zero-initialised) cascade on its first frame.
+    expect(src).toMatch(/if \(high\) c1Tick = 0;/);
+    expect(src).toMatch(/if \(v\) c1Tick = 0;/);
+  });
+});

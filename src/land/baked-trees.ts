@@ -36,11 +36,16 @@ function pixelThreshold(offset = 0) {
 }
 
 /**
- * 远景单次采样阈值（P1-2，米）。超过这个距离一棵树冠只剩几个像素，`oakBillboard` 的
- * 4 视图双线性混合（水平两个 tile 各一次 grad 采样 + 仰角再叠一行）换来的细节像素网格
- * 根本装不下，却按像素付三次依赖采样。只取最近的那块图集 tile。
+ * 远景单次采样阈值（P1-2，米）。超过这个距离改用只取最近 tile 的单次采样。
+ *
+ * 代价口径以前写的是「只剩几个像素、装不下细节」——不对：60° 竖直 FOV 下 36 m 的冠在 900 m
+ * 仍有 40–57 px，细节是装得下的。真实理由是采样账：近路每像素要 4 次 grad 采样
+ * （水平两 tile × 仰角两行），远路 1 次，40 m 级的树在 900 m 上下判断不出来。
+ * 阈值按**实例中心**距离判定（varying `oakViewDistance`），不逐片元——见 `oakBillboard`。
  */
 const FAR_TREE_SAMPLE = 900;
+/** Below this the far path is never taken; the blend band runs to `FAR_TREE_SAMPLE`. */
+const FAR_TREE_BLEND_NEAR = 820;
 
 export function oakLodMask() {
   return pixelThreshold().lessThan(T.attribute('oakNearCoverage','float'));
@@ -63,6 +68,9 @@ export function oakBillboard(views: THREE.Texture, horizon: THREE.Color, sun?: T
   const tileUV = T.varyingProperty('vec2','oakTileUV');
   const viewWeights = T.varyingProperty('vec2','oakViewWeights');
   const visibility = T.varyingProperty('vec2','oakVisibility');
+  // Instance-centre distance to the camera. The far/near tap-count switch keys off this, not
+  // off the per-fragment distance, so one crown never straddles the two paths.
+  const viewDistance = T.varyingProperty('float','oakViewDistance');
   const clock = T.uniform(0);
   const residentSince = T.uniform(-2).onObjectUpdate(({object}) => object!.userData.oakResidentSince ?? -2);
   const atlasGrid = T.vec2(8,6);
@@ -94,6 +102,7 @@ export function oakBillboard(views: THREE.Texture, horizon: THREE.Color, sun?: T
       // Finish fading before the far clip plane crosses a crown. At a few
       // pixels across, filtered alpha is smoother than a binary leaf mask.
       const distance = centre.distance(T.cameraPosition);
+      viewDistance.assign(distance);
       const limit = T.cameraFar.min(2350);
       const horizonOpacity = T.smoothstep(limit.mul(.72),limit.mul(.975),distance).oneMinus();
       const arrival = T.smoothstep(0,1.2,clock.sub(residentSince));
@@ -132,15 +141,22 @@ export function oakBillboard(views: THREE.Texture, horizon: THREE.Color, sun?: T
       return T.vec4(pixel.rgb.mul(coverage),coverage);
     }
     const crown = T.vec4(0).toVar();
-    // Far crowns get one tile: see FAR_TREE_SAMPLE. Near ones keep the four-view blend.
-    T.If(T.positionWorld.distance(T.cameraPosition).lessThan(FAR_TREE_SAMPLE), () => {
-      crown.assign(T.mix(sampleView(uv0),sampleView(uv1),viewWeights.x));
+    // Near crowns keep the four-view blend, far ones get a single tile (see FAR_TREE_SAMPLE).
+    const nearCrown = () => {
+      const near = T.mix(sampleView(uv0),sampleView(uv1),viewWeights.x).toVar();
       // At shallow and steep angles only one row is needed.
       T.If(viewWeights.y.greaterThan(0), () => {
         const row = T.vec2(0,1/6);
         const upper = T.mix(sampleView(uv0.sub(row)),sampleView(uv1.sub(row)),viewWeights.x);
-        crown.assign(T.mix(crown,upper,viewWeights.y));
+        near.assign(T.mix(near,upper,viewWeights.y));
       });
+      return near;
+    };
+    T.If(viewDistance.lessThan(FAR_TREE_BLEND_NEAR), () => {
+      crown.assign(nearCrown());
+    }).ElseIf(viewDistance.lessThan(FAR_TREE_SAMPLE), () => {
+      // Taper the tap count across the band instead of switching it in one step.
+      crown.assign(T.mix(nearCrown(),sampleView(uv0),T.smoothstep(FAR_TREE_BLEND_NEAR,FAR_TREE_SAMPLE,viewDistance)));
     }).Else(() => {
       crown.assign(sampleView(uv0));
     });

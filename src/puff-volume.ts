@@ -158,7 +158,10 @@ export async function createPuffVolumeFactory(bands: any[], haze: any, sun: any,
         const end = T.min(T.min(hi.x, T.min(hi.y,hi.z)), sceneT).toVar();
         // Range tier, then the quality count and the mirror cap on top: min() only, so a tier can
         // never outspend what the quality setting paid for.
-        const range = T.length(origin).mul(worldPerLocal).toVar();
+        // Distance to the volume's near face, not its centre: a big bank whose centre is 600 m
+    // away can still start 150 m out, and centre distance used to push it from 64 steps to
+    // 20 (`rangeAt` tiers). `start` is already the entry point along the view ray.
+    const range = start.mul(worldPerLocal).toVar();
         const tier = range.lessThan(PUFF_VOLUME.nearMetres)
           .select(T.float(PUFF_VOLUME.stepsNear),
             range.lessThan(PUFF_VOLUME.midMetres).select(T.float(PUFF_VOLUME.stepsMid), T.float(PUFF_VOLUME.stepsFar)));

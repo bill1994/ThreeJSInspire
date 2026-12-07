@@ -79,3 +79,19 @@ describe('puff opacity and painted colour', () => {
     }
   });
 });
+
+describe('puff volume quality range', () => {
+  const puffSources = import.meta.glob('./puff-volume.ts', {
+    query: '?raw',
+    eager: true,
+    import: 'default',
+  }) as Record<string, string>;
+
+  it('tiers the step count by the volume entry distance, not its centre', () => {
+    const src = puffSources['./puff-volume.ts'];
+    // Centre distance pushed a near bank from 64 steps to 20 whenever its centroid sat past
+    // 900 m, even when the view ray entered the volume 150 m out.
+    expect(src).toMatch(/const range = start\.mul\(worldPerLocal\)/);
+    expect(src).not.toMatch(/const range = T\.length\(origin\)/);
+  });
+});
