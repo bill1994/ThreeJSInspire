@@ -48,6 +48,7 @@ export interface PostHandle {
   render(): void;
   /** Keeps the aircraft sharp by pulling focus onto it every frame. */
   focusTo(cam: { x: number; y: number; z: number }, plane: { x: number; y: number; z: number }): void;
+  /** No-op since the 2026-12-07 single tier; kept so the A/B lever's call sites stay valid. */
   setQuality(high: boolean): void;
   setFx(p: Partial<PostFx>): void;
   dispose(): void;
@@ -175,7 +176,7 @@ export const POST_PRESETS = {
     focalLength: 300,
     bokehScale: 1.4,
   },
-  /** Honest DOF-off: the node leaves the graph entirely. */
+  /** Honest DOF-off: both DOF passes are skipped (see the module comment). */
   noDof: {
     ...POST_HIGH,
     dof: false,
@@ -259,9 +260,10 @@ export function clampFx(fx: PostFx): PostFx {
 }
 
 /**
- * Whether this preset should run depth of field at all. `initPost` builds one graph with the
- * DOF node and one without, and this drives which one is live — a scale of 0 is not the same
- * as absent.
+ * Whether this preset should run depth of field at all. `initPost` builds one graph and this
+ * drives its branch uniform: with DOF the finished DOF image, without it the un-blurred image,
+ * and both DOF passes are then skipped. A `bokehScale` of 0 is not the same as absent — it
+ * still pays for every pass.
  */
 export function presetUsesDof(fx: PostFx): boolean {
   return fx.dof === true && fx.bokehScale > 0;
@@ -336,8 +338,8 @@ export async function initPost(
   const viewZ = scenePass.getViewZNode();
 
   const glow = bloom(color, fx.bloomStrength, fx.bloomRadius, fx.bloomThreshold);
-  // Half resolution for both tiers — see the module comment. One node, fixed scale: no tier
-  // switch touches it, so `scenePass` and `BloomNode` stay on the same RTTNode renderer state.
+  // Half resolution — see the module comment. One node, fixed scale: no settings
+  // change touches it, so `scenePass` and `BloomNode` stay on the same RTTNode renderer state.
   glow.setResolutionScale(0.5);
   const dive = uniform(0);
   const p = uv();
@@ -367,7 +369,7 @@ export async function initPost(
 
   const litDive = streaked.add(glow); // ⚠️ bloom() is only the glow
 
-  // Uniforms, not constants: focus follows the aircraft and quality switching retunes these
+  // Uniforms, not constants: focus follows the aircraft and setFx retunes these
   // without rebuilding the node graph.
   const focal = uniform(fx.focalLength);
   const bokeh = uniform(fx.bokehScale);

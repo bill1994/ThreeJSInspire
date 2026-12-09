@@ -60,13 +60,27 @@ const SPECTRUM_WIND_SPEED = 9;
 const SPECTRUM_SEED = 20261106;
 
 /**
- * P2-1: refresh stride of the C1 (fine chop / jacobian) cascade. Each dispatch
- * costs 20 `renderer.compute()` calls plus four RGBA32F mip blits, and C1 only
- * feeds sub-metre chop — at 60 Hz a one-frame-old C1 field is invisible, so high
- * tier runs it every other frame and halves its dispatch share. `compute(t)` is
- * stateless per timestamp (the kernel chain re-derives from spectrum + timeU), so
- * a skipped frame costs freshness, never correctness. Set to 1 to restore
- * per-frame C1 for an A/B.
+ * P2-1: refresh stride of the C1 (chop / jacobian) cascade. Each dispatch costs
+ * 20 `renderer.compute()` calls plus four RGBA32F mip blits, so the sea runs it
+ * every other frame. C1 is not sub-metre detail: it carries the 32-128 m waves
+ * plus the fine octave, and every ring reads it in the fragment path for half
+ * the surface slope (see the module comment). A skipped frame leaves that half
+ * of the slope one frame (16.7 ms) old.
+ *
+ * Measured 2026-12-08 (RX 5700, 840x1494), section 15.5 of
+ * docs/superpowers/reviews/2026-12-05-camera-rotation-full-elements-optimization-plan.md:
+ *   cost — about 2 ms of GPU time per frame (queue wait p50 15.8 ms with the
+ *          stride against 17.8 ms without, four interleaved runs); fps and the
+ *          number of long frames did not differ.
+ *   look — frozen low skim at 47 m/s, 120 steps, noon and sunset. On the steps
+ *          that reuse the previous field the sea differs from the per-frame
+ *          build by 0.19-0.22 / 255 on average, 6-9% of what one frame of
+ *          flight normally changes; 1.5-1.7% of sea pixels move by more than
+ *          2/255, mostly the spray under the aircraft. The per-step change is
+ *          the same on fresh and reused steps, so there is no two-frame rhythm.
+ * `compute(t)` is stateless per timestamp (the kernel chain re-derives from
+ * spectrum + timeU), so a skipped frame costs freshness, never correctness.
+ * Set to 1 to restore per-frame C1 for an A/B (`material.test.ts` pins the 2).
  */
 export const C1_UPDATE_STRIDE = 2;
 
@@ -960,8 +974,8 @@ export async function initSea(
   let visible = true;
   /** P2-1: frame counter for the C1 update stride. */
   let c1Tick = 0;
-  // 外部（如 ?sea=nochop）显式设置过的 chop 意图，不让 setQuality 的自动
-  // 降档/回升静默改写。null = 无覆盖（setQuality 自由改 c1Gate）。
+  // 外部（如 ?sea=nochop）显式设置过的 chop 意图，不让档位开关（setQuality /
+  // qa.setQuality，只用于抓拍 A/B）静默改写。null = 无覆盖（setQuality 自由改 c1Gate）。
   let chopOverride: boolean | null = null;
 
   return {

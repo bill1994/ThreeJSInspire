@@ -5,8 +5,9 @@
  * slope-graded `specExponent` constants died with their only consumer — the new
  * material pins one glint exponent instead.
  *
- * New here: `roadBudget(tier)` — the per-tier ceiling the road's 99th-percentile
- * brightness must stay under. `K4_MARGIN` comes from the surviving
+ * New here: `roadBudget(tier)` — the ceiling the road's 99th-percentile brightness
+ * must stay under. One value since the 2026-12-07 single tier; the `tier` argument
+ * stays for the A/B call sites. `K4_MARGIN` comes from the surviving
  * `docs/superpowers/plans/2026-10-31-sky-technical-note.md` K4 calibration (the
  * bloom threshold sits on the cloud's golden face at 0.820); the thresholds
  * themselves are read from `post.ts`, the single source — never re-typed here.
@@ -15,7 +16,7 @@ import { POST_HIGH } from '../post';
 import { WATER_OPTICS } from './water-shading';
 import { PAINTED_SEA } from './look';
 
-/** Headroom between a tier's road budget and its bloom threshold. */
+/** Headroom between the road budget and its bloom threshold. */
 export const K4_MARGIN = 0.063;
 
 export const SUN_ROAD = {
@@ -44,8 +45,8 @@ export const SUN_ROAD = {
    */
   GLOSS_POW: 96,
   /**
-   * Continuous-road ceiling: the knee's output is scaled to the tier's road
-   * budget (bloom threshold minus the K4 margin), which is what the old chain
+   * Continuous-road ceiling: the knee's output is scaled to the road budget
+   * (bloom threshold minus the K4 margin), which is what the old chain
    * exceeded 4x. Derived, never re-typed.
    */
   ROAD_CEILING: roadBudget('high'),
@@ -101,10 +102,10 @@ export const SUN_ROAD = {
   NEAR_FADE_START: 6,
   NEAR_FADE_END: 30,
   /**
-   * Extra gain applied to the road on the low tier, so the same road reads the
-   * same under the low tier's higher bloom threshold (0.85 vs 0.82). Stays 1.0
-   * until the two tiers' measured road brightness diverge by more than 10%;
-   * the measured value then lands here with a comment.
+   * Gain the road gets under the quality lever's low setting (`setQuality(false)`,
+   * a capture A/B only). The low preset it was sized for (bloom threshold 0.85)
+   * went away with the 2026-12-07 single tier; the field stays because
+   * `material.ts` still reads it when that lever is used.
    */
   lowTierGain: 1.0,
 } as const;
@@ -202,7 +203,7 @@ export function sparkleGlint(cont: number, specDot: number, coreGate: number = 1
 }
 
 /**
- * Per-tier brightness ceiling for the road's 99th percentile, measured over the
+ * Brightness ceiling for the road's 99th percentile, measured over the
  * water only (the sky disc deliberately exceeds its own threshold). Exceeding it
  * means lowering `SUN_ROAD.ROAD_PEAK`, never raising `bloomThreshold`.
  */

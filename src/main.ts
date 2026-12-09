@@ -426,9 +426,8 @@ async function boot(): Promise<void> {
           });
         }
       }
-      // `initWorld` may already have stepped a phone down before the pipeline existed. Starting
-      // the pipeline on the tier the world is really on is what makes the first transition —
-      // and every later one — reachable; the loop only reacts to changes.
+      // One quality tier since 2026-12-07: `post.setQuality` is a no-op and the loop's
+      // quality-change branch never fires, so there is no tier to hand to the pipeline here.
     } catch (err) {
       console.warn('[porco] post unavailable, rendering direct', err);
       post = null;
@@ -632,6 +631,19 @@ async function boot(): Promise<void> {
     game?.setClouds(world?.blobs ?? []);
     story?.stepFlight(stepDt, plane, camera);
     renderFlightView(plane);
+  };
+
+  /**
+   * 手动推进 three 的 node frame。
+   *
+   * `renderer.setAnimationLoop` 的包装器里会调用 `_nodes.nodeFrame.update()`，手动
+   * `stepFrame()` 不走那条路径。而每个后处理 RTT 的 `updateBefore`（DOF 的七个子 pass、
+   * 泛光、SMAA）只在 node frame 更新时执行——不手动推进，预热只编译了场景和最后一张图，
+   * 后处理管线留到起飞后的第一帧才现编译。
+   */
+  const advanceNodeFrame = (target: Renderer): void => {
+    const frame = (target as unknown as { _nodes?: { nodeFrame?: { update?: () => void } } })._nodes?.nodeFrame;
+    frame?.update?.();
   };
 
   // `?qa=frozen` suppresses the animation loop so captures are exactly reproducible.
@@ -947,19 +959,39 @@ async function boot(): Promise<void> {
     setLoadingStage(4, '正在预热飞行画面');
     const queue = r.backend?.device?.queue;
     const puffField = scene.getObjectByName('puff-field');
-    const clouds = puffField?.visible ? puffField.children.filter(mesh => mesh.visible && mesh.frustumCulled) : [];
+    // 每朵云有自己的材质（`edgeFade` 是逐朵 uniform），管线也就逐朵各一条。到港闸门
+    // （`CloudArrivalGate` / `OffscreenCloudGate`）让它们一朵一朵淡入，于是二十来朵云会在
+    // 起飞后的七十秒里分散编译二十来次——每次都是一次看得见的卡顿。只挑 `visible` 的云预热
+    // 会漏掉大半：没到港的云整组是隐藏的。这里把整组摆出来渲染一遍，再原样还原。
+    const puffs = puffField
+      ? puffField.children.filter((child): child is THREE.Mesh => (child as THREE.Mesh).isMesh)
+      : [];
     const headlight = world?.headlight;
-    if (clouds.length || archipelago || headlight || story) {
+    if (puffs.length || archipelago || headlight || story) {
       // Warm the live render passes while the loading screen covers the view.
       const restoreArchipelago = archipelago?.stageWarmup();
       const restoreBeam = headlight?.stageBeamWarmup();
       const restoreMarker = story?.stageMarkerWarmup?.();
-      for (const cloud of clouds) cloud.frustumCulled = false;
+      const fieldHidden = puffField?.visible === false;
+      const culledBefore = puffs.map(mesh => mesh.frustumCulled);
+      const visibleBefore = puffs.map(mesh => mesh.visible);
+      if (puffField) puffField.visible = true;
+      for (const mesh of puffs) {
+        mesh.visible = true;
+        mesh.frustumCulled = false;
+      }
       try {
+        stepFrame(0);
+        // 后处理 pass 只在 node frame 更新时跑；不推进就只预热了场景本身。
+        advanceNodeFrame(renderer);
         stepFrame(0);
         await queue?.onSubmittedWorkDone();
       } finally {
-        for (const cloud of clouds) cloud.frustumCulled = true;
+        puffs.forEach((mesh, i) => {
+          mesh.frustumCulled = culledBefore[i];
+          mesh.visible = visibleBefore[i];
+        });
+        if (puffField) puffField.visible = !fieldHidden;
         restoreMarker?.();
         restoreArchipelago?.();
         restoreBeam?.();
