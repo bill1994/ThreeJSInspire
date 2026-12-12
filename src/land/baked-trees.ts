@@ -104,9 +104,11 @@ export function oakBillboard(views: THREE.Texture, horizon: THREE.Color, sun?: T
       const distance = centre.distance(T.cameraPosition);
       viewDistance.assign(distance);
       const limit = T.cameraFar.min(2350);
-      const horizonOpacity = T.smoothstep(limit.mul(.72),limit.mul(.975),distance).oneMinus();
-      const arrival = T.smoothstep(0,1.2,clock.sub(residentSince));
-      visibility.assign(T.vec2(horizonOpacity.mul(arrival),T.smoothstep(520,900,distance)));
+      // 收尾贴到远裁剪面上：岛块在 PRELOAD(2350 m) 内就一直驻留、陆地在 cameraFar 才裁，
+      // 树若提前 500 m 退干净，就会出现「岛在、树没有」的空窗。留 0.3% 余量给裁剪面本身。
+      const horizonOpacity = T.smoothstep(limit.mul(.94),limit.mul(.997),distance).oneMinus();
+      const arrival = T.smoothstep(0,.35,clock.sub(residentSince));
+      visibility.assign(T.vec2(horizonOpacity.mul(arrival),T.smoothstep(360,760,distance)));
       // The baker captures each crown at elevations of 12 and 48 degrees.
       const elevation = T.smoothstep(Math.sin(12*Math.PI/180),Math.sin(48*Math.PI/180),dir.y);
       const upperOnly = T.step(1,elevation);
@@ -137,7 +139,11 @@ export function oakBillboard(views: THREE.Texture, horizon: THREE.Color, sun?: T
     const uv1 = T.vec2(tileUV.x.add(1).mod(8),tileUV.y).div(atlasGrid).add(uv);
     function sampleView(coords: typeof uv0) {
       const pixel = T.texture(views,coords).grad(dx,dy).toVar();
-      const coverage = T.mix(T.smoothstep(.18,.30,pixel.a),pixel.a,visibility.y);
+      // Far crowns are a handful of pixels across, so the filtered alpha lands anywhere in
+      // 0.05-0.3 depending on the tile. A hard .18 cutoff then deleted whole trees, and each
+      // one crossed it at its own distance - they seemed to appear one at a time. Keep a
+      // faint footprint instead of a cliff, and let the dither mask sharpen it.
+      const coverage = T.mix(T.smoothstep(.05,.22,pixel.a),pixel.a,visibility.y);
       return T.vec4(pixel.rgb.mul(coverage),coverage);
     }
     const crown = T.vec4(0).toVar();
