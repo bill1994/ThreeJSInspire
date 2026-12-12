@@ -151,7 +151,7 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
     const shade=cloudLight(T,T.positionWorld.xz,shadowClock,T.smoothstep(-.13,.22,T.uniform(fieldSun).y));
     if(distant.outputNode)distant.outputNode=T.vec4((distant.outputNode as ReturnType<typeof T.vec4>).rgb.mul(shade),1);
   }
-  const treeCapacity = 96;
+  const treeCapacity = 128;
   const nearMaterial = distant.clone();
   nearMaterial.positionNode = bark.positionNode;
   distant.positionNode = applyTreeInstance();
@@ -484,7 +484,9 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
         if (gap(chunk.spec,eye.x,eye.z)>240) continue;
         chunk.data.trees.forEach((tree,index)=>{
           const distance = Math.hypot(tree.x-eye.x,tree.z-eye.z);
-          if (distance < (selected.has(tree)?240:215)) candidates.push({tree,chunk,index,distance,progress:0,leaving:false});
+          // Enter far enough out that the billboard-to-mesh swap happens while the crown is
+          // still small on screen; the old 215 m entry made each swap a visible pop.
+          if (distance < (selected.has(tree)?360:320)) candidates.push({tree,chunk,index,distance,progress:0,leaving:false});
         });
       }
       desired = candidates.sort((a,b)=>a.distance-b.distance).slice(0,treeCapacity);
@@ -502,11 +504,13 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
       }
     }
     let added = 0;
+    // Fill the whole pool in one update: a per-frame budget turned a single handover into
+    // a queue of trees swapping in one after another.
     for (const e of desired) if (!selected.has(e.tree)) {
       if (selected.size === treeCapacity) break;
       selected.set(e.tree,e);
       if (!fade) showProxy(e,false);
-      if (++added === 8) break;
+      added++;
     }
     let moving = false;
     if (fade) for (const [tree,e] of selected) {
