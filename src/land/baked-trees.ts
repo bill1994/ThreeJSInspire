@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import * as T from 'three/tsl';
 import type { IslandTree } from './vegetation';
+import { distanceHaze } from './distance-haze';
 
 const names = ['wide', 'lean', 'twin'];
 
@@ -105,8 +106,10 @@ export function oakBillboard(views: THREE.Texture, horizon: THREE.Color, sun?: T
       viewDistance.assign(distance);
       const limit = T.cameraFar.min(2350);
       // 收尾贴到远裁剪面上：岛块在 PRELOAD(2350 m) 内就一直驻留、陆地在 cameraFar 才裁，
-      // 树若提前 500 m 退干净，就会出现「岛在、树没有」的空窗。留 0.3% 余量给裁剪面本身。
-      const horizonOpacity = T.smoothstep(limit.mul(.94),limit.mul(.997),distance).oneMinus();
+      // 树若提前 400 m 退干净，就会出现「岛在、树没有」的空窗。留 0.3% 余量给裁剪面本身。
+      // 带宽是刻意的：可辨认度由 `air` 先收（和地面同一条雾化曲线，见 distance-haze.ts），
+      // alpha 只负责把已经没有轮廓的残影收干净，所以这条带子宽一点不会变成逐棵淡入的舞台。
+      const horizonOpacity = T.smoothstep(limit.mul(.80),limit.mul(.997),distance).oneMinus();
       const arrival = T.smoothstep(0,.35,clock.sub(residentSince));
       visibility.assign(T.vec2(horizonOpacity.mul(arrival),T.smoothstep(360,760,distance)));
       // The baker captures each crown at elevations of 12 and 48 degrees.
@@ -125,7 +128,8 @@ export function oakBillboard(views: THREE.Texture, horizon: THREE.Color, sun?: T
   const daylight = sun ? T.smoothstep(-.13,.23,T.uniform(sun).y) : T.float(1);
   const tint = T.mix(T.vec3(.1,.16,.31),T.vec3(1.04,1.02,.95),daylight)
     .mul(cloudLight(T,T.positionWorld.xz,clock,daylight));
-  const mist = T.smoothstep(100,1600,T.positionWorld.distance(T.cameraPosition)).mul(.32);
+  // 与地面/草/近冠共用一条曲线：远冠若比脚下地面更饱和，就会在天边读成深色幽灵。
+  const air = distanceHaze(T.positionWorld.distance(T.cameraPosition));
   mat.fragmentNode = T.Fn(() => {
     const uv = T.uv().div(atlasGrid);
     const dx = T.dFdx(uv).toVar(), dy = T.dFdy(uv).toVar();
@@ -134,7 +138,7 @@ export function oakBillboard(views: THREE.Texture, horizon: THREE.Color, sun?: T
     if (!fade) {
       const pixel = T.texture(views,uv0);
       pixel.a.lessThan(.24).discard();
-      return T.vec4(T.mix(pixel.rgb.mul(tint),T.uniform(horizon),mist),1);
+      return T.vec4(T.mix(pixel.rgb.mul(tint),T.uniform(horizon),air),1);
     }
     const uv1 = T.vec2(tileUV.x.add(1).mod(8),tileUV.y).div(atlasGrid).add(uv);
     function sampleView(coords: typeof uv0) {
@@ -170,7 +174,7 @@ export function oakBillboard(views: THREE.Texture, horizon: THREE.Color, sun?: T
     const opacity = T.mix(cutout,crown.a,visibility.y).mul(visibility.x);
     opacity.lessThanEqual(1/255).discard();
     const pigment = crown.rgb.div(crown.a.max(.0001));
-    return T.vec4(T.mix(pigment.mul(tint),T.uniform(horizon),mist),opacity);
+    return T.vec4(T.mix(pigment.mul(tint),T.uniform(horizon),air),opacity);
   })();
   return {geometry,material:mat,clock};
 }

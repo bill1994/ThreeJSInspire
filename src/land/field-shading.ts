@@ -55,7 +55,8 @@ function meadowAtlas() {
 
 import { aircraftShadow } from '../aircraft-shadow';
 import { surfaceEffect } from '../surface-interaction';
-import { atmosphere,cloudLight } from '../archipelago-light';
+import { cloudLight } from '../archipelago-light';
+import { distanceHaze } from './distance-haze';
 
 export function shadeField(ground:Lambert, blades:Lambert, leaves:Lambert, farTrees:Lambert|undefined,
   light:FieldLight, clock:ReturnType<typeof T.uniform<'float',number>>,
@@ -70,7 +71,7 @@ export function shadeField(ground:Lambert, blades:Lambert, leaves:Lambert, farTr
   const day=T.smoothstep(-.13,.22,sun.y);
   const dusk=T.smoothstep(.02,.6,sun.y).oneMinus();
   const tint=T.mix(T.vec3(.09,.16,.31),T.vec3(1.0,dusk.mul(-.22).add(1),dusk.mul(-.32).add(1)),day);
-  const air=atmosphere.enabled ? T.smoothstep(200,1550,range).mul(.57) : T.smoothstep(280,1750,range).mul(.44);
+  const air=distanceHaze(range);
   const cloud=cloudLight(T,p,clock,day);
   const normal=T.normalWorldGeometry;
   // Ground and blades use the same height-independent pigment. The signed
