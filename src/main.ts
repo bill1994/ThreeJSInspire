@@ -240,11 +240,10 @@ async function boot(): Promise<void> {
   const aerialPass = landMode === 'archipelago' && routeName === 'aerial';
   const treeParam = urlParams.get('treelook');
   const treeLook = treeParam === 'baked' || treeParam === 'coastal' ? treeParam : 'original';
-  const fadeTreeLod = urlParams.get('treelod') !== 'hard';
   const meadowPass = landMode === 'archipelago' && (routeName === 'meadow' || aerialPass);
   const start = parsePos(urlParams.get('pos')) ?? (aerialPass ? {x:72,y:110,z:275} : meadowPass ? {x:-45,y:16,z:50} : route);
   const archipelago = landMode === 'archipelago' || landMode === 'cluster'
-    ? await (await import('./land/archipelago')).mountArchipelago(scene,islandExperiment.seed,landMode === 'cluster',start ?? undefined,meadow,fieldSun,treeLook,fadeTreeLod,sun.direction) : null;
+    ? await (await import('./land/archipelago')).mountArchipelago(scene,islandExperiment.seed,landMode === 'cluster',start ?? undefined,meadow,fieldSun,treeLook,sun.direction) : null;
   let cpuSubmitMs = 0;
   const sunQa = urlParams.get('sun');
   let sunApplied = false;
@@ -951,7 +950,6 @@ async function boot(): Promise<void> {
       if (urlParams.get('frameprobe') === '1') recordFlightFrame = controls.mountFlightFrameProbe(canvas.parentElement);
       controls.mountMeadowControls(canvas.parentElement,look);
       if (aerialPass) controls.mountTreeControls(canvas.parentElement,treeLook);
-      if (treeLook === 'baked') controls.mountTreeLodControls(canvas.parentElement,fadeTreeLod,aerialPass);
     }
     if (pass && canvas.parentElement) {
       (await import('./land/pass-controls')).mountPassControls(canvas.parentElement, pass);

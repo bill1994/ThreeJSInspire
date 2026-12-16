@@ -37,12 +37,6 @@ export function mountTreeControls(frame: HTMLElement, current: string) {
   nav.style.bottom = 'calc(max(8px,env(safe-area-inset-bottom)) + 40px)';
 }
 
-export function mountTreeLodControls(frame: HTMLElement, fade: boolean, hasTreeControls: boolean) {
-  const nav = mountRouteLinks(frame,'远近树过渡','treelod',
-    {hard:'硬切',fade:'渐变'},fade ? 'fade' : 'hard');
-  nav.style.bottom = 'calc(max(8px,env(safe-area-inset-bottom)) + '+(hasTreeControls ? 80 : 40)+'px)';
-}
-
 export function mountFlightFrameProbe(frame: HTMLElement) {
   const panel = document.createElement('details');
   panel.style.cssText = 'position:absolute;top:8px;left:8px;max-width:85%;z-index:11;background:#253033ed;color:#fff6dc;border-radius:6px;padding:6px 9px;font:13px/1.5 system-ui';

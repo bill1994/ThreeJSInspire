@@ -12,7 +12,7 @@ import {boathouseGeometry, HOUSE_WIDTH, HOUSE_DEPTH} from './boathouse';
 import { surfaceEffect } from '../surface-interaction';
 import {atmosphere,cloudLight} from '../archipelago-light';
 import { coastEffects, hazeCoastalMaterial } from '../coastal-atmosphere';
-import { loadOakLibrary, oakBillboard, oakVariant, oakCoverage, oakLodMask } from './baked-trees';
+import { loadOakLibrary, oakBillboard, oakVariant } from './baked-trees';
 import { plantIsland, type IslandTree } from './vegetation';
 import type { Point } from './airflow';
 
@@ -24,7 +24,7 @@ type Resident = {
   beacon?: ReturnType<Awaited<ReturnType<typeof lighthouseKit>>['create']>;
   proxyTrees: InstancedTreeMesh; farTrees: InstancedTreeMesh;
   farTransforms: THREE.InstancedInterleavedBuffer; proxyTransforms: THREE.InstancedInterleavedBuffer;
-  coverage?: THREE.InstancedBufferAttribute; bytes: number;
+  bytes: number;
 };
 function geometry(data: IslandPacket['full']) {
   const g = new THREE.BufferGeometry();
@@ -59,7 +59,7 @@ function originalTreeGeometry(painted: boolean) {
   return { crown, reflectionCrown };
 }
 
-export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: boolean, start = {x:0,z:0}, meadow = true, fieldSun?: THREE.Vector3, treeLook: 'original' | 'coastal' | 'baked' = 'original', fadeLod = true, coastSun = fieldSun) {
+export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: boolean, start = {x:0,z:0}, meadow = true, fieldSun?: THREE.Vector3, treeLook: 'original' | 'coastal' | 'baked' = 'original', coastSun = fieldSun) {
   const coastal = treeLook !== 'original';
   const oaks = treeLook === 'baked' ? await loadOakLibrary() : null;
   const {MeshLambertNodeMaterial} = await import('three/webgpu');
@@ -88,8 +88,7 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
   reflectedTrees.positionNode = applyTreeInstance();
   const reflectOpacity = T.smoothstep(420, 625, T.positionWorld.xz.distance(T.cameraPosition.xz)).oneMinus().mul(0.43);
   for (const mat of [reflectedGround, reflectedTrees]) { mat.transparent = true; mat.opacityNode = reflectOpacity; }
-  const fade = !!oaks && fadeLod;
-  const billboard = oaks ? oakBillboard(oaks.views,haze.value,fieldSun,fade) : null;
+  const billboard = oaks ? oakBillboard(oaks.views,haze.value,fieldSun) : null;
   const { crown, reflectionCrown } = billboard
     ? {crown:billboard.geometry, reflectionCrown:coastalTreeGeometry('reflection')}
     : coastal
@@ -168,7 +167,6 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
     nearMaterial.alphaMap = oaks.mask;
     nearMaterial.alphaTest = .32;
     nearMaterial.side = THREE.DoubleSide;
-    if (fade) nearMaterial.maskNode = oakLodMask();
   }
   if (seaAir) {
     // Finish each visible material after the paint, wet sand and LOD shaders are in place.
@@ -178,7 +176,6 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
       if (mat) hazeCoastalMaterial(T, mat, seaAir);
     }
   }
-  const nearCoverage = fade ? oaks!.near.map(g => oakCoverage(g,treeCapacity)) : [];
   const batches = oaks ? oaks.near.map(g => coastalTreeBatch(treeCapacity, nearMaterial, g))
     : [coastal ? coastalTreeBatch(treeCapacity, nearMaterial) : flora.nearTreeBatch(treeCapacity)];
   const treePreview = new THREE.Group();
@@ -260,7 +257,6 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
     const count = data.trees.length;
     const farBuilt = createInstancedTreeGeometry(crown, count, true, !!billboard);
     const proxyBuilt = createInstancedTreeGeometry(reflectionCrown, count, false, false);
-    const coverage = fade ? oakCoverage(farBuilt.geometry, Math.max(1, count)) : undefined;
     const farTrees: InstancedTreeMesh = new THREE.Mesh(farBuilt.geometry, billboard?.material ?? distant);
     // Billboards are a perspective-sprite layer: they belong in front of the background
     // cloud shells and behind the volume clouds. Both of those are layer facts, not depth
@@ -271,7 +267,6 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
     // decides the tree-vs-cloud order.
     farTrees.renderOrder = LAYER.FAR_TREE;
     farTrees.visible = count > 0;
-    if (fade && !preloading) farTrees.userData.oakResidentSince = billboard!.clock.value;
     const proxyTrees: InstancedTreeMesh = new THREE.Mesh(proxyBuilt.geometry, reflectedTrees);
     proxyTrees.visible = count > 0;
     const pose = new THREE.Object3D();
@@ -347,7 +342,7 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
       reflected.add(new THREE.Mesh(harbourFar,reflectedGround));reflection.add(reflected);
     }
     group.add(root); reflections.add(reflection);
-    land.set(job.key,{spec:job.spec,data,root,reflection,proxyTrees,farTrees,farTransforms:farBuilt.transforms,proxyTransforms:proxyBuilt.transforms,coverage,bytes,beacon});
+    land.set(job.key,{spec:job.spec,data,root,reflection,proxyTrees,farTrees,farTransforms:farBuilt.transforms,proxyTransforms:proxyBuilt.transforms,bytes,beacon});
     stats.fieldTufts += (data.cover?.anchors.length ?? 0)/3;
     stats.loaded++; stats.residentPacketBytes += bytes; dirty = true;
   }
@@ -434,7 +429,7 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
     for (const key of attempts.keys()) if (!wanted.has(key)) attempts.delete(key);
     queue = jobs.filter(j=>!land.has(j.key) && !tiles.has(j.key) && active?.key !== j.key && (attempts.get(j.key) ?? 0)<2);
   }
-  type Entry = {tree: IslandTree; chunk: Resident; index: number; distance: number; progress: number; leaving: boolean};
+  type Entry = {tree: IslandTree; chunk: Resident; index: number; distance: number};
   let selected = new Map<IslandTree,Entry>(), desired: Entry[] = [];
   let treeX = Infinity, treeZ = Infinity, landVersion = -1;
   const hidden = new THREE.Matrix4().makeScale(0,0,0), original = new THREE.Matrix4();
@@ -464,17 +459,7 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
     chunk.farTransforms.addUpdateRange(index * 16, 16);
     chunk.farTransforms.needsUpdate = true;
   }
-  function setCoverage(attr: THREE.InstancedBufferAttribute, slot: number, progress: number) {
-    const weight = Math.fround(progress * progress * (3 - 2 * progress));
-    if (attr.getX(slot) === weight) return;
-    attr.setX(slot,weight);
-    attr.addUpdateRange(slot,1);
-    attr.needsUpdate = true;
-  }
-  let previousTreeTime = 0;
-  function updateTrees(eye: Point, time: number) {
-    const step = Math.min(.1,Math.max(0,time-previousTreeTime)) / .55;
-    previousTreeTime = time;
+  function updateTrees(eye: Point) {
     let changed = false;
     const version = stats.loaded + stats.evicted;
     if (version !== landVersion || Math.hypot(eye.x-treeX,eye.z-treeZ)>12) {
@@ -486,20 +471,17 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
           const distance = Math.hypot(tree.x-eye.x,tree.z-eye.z);
           // Enter far enough out that the billboard-to-mesh swap happens while the crown is
           // still small on screen; the old 215 m entry made each swap a visible pop.
-          if (distance < (selected.has(tree)?360:320)) candidates.push({tree,chunk,index,distance,progress:0,leaving:false});
+          if (distance < (selected.has(tree)?360:320)) candidates.push({tree,chunk,index,distance});
         });
       }
       desired = candidates.sort((a,b)=>a.distance-b.distance).slice(0,treeCapacity);
       const wanted = new Set(desired.map(e=>e.tree));
       for (const [tree,e] of selected) {
         const resident = land.get(e.chunk.spec.id) === e.chunk;
-        e.leaving = !wanted.has(tree);
-        if (!resident || (e.leaving && !fade)) {
+        if (!resident || !wanted.has(tree)) {
           if (resident) showProxy(e,true);
           selected.delete(tree);
           changed = true;
-        } else if (e.leaving && e.progress === 1) {
-          showProxy(e,true);
         }
       }
     }
@@ -509,20 +491,8 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
     for (const e of desired) if (!selected.has(e.tree)) {
       if (selected.size === treeCapacity) break;
       selected.set(e.tree,e);
-      if (!fade) showProxy(e,false);
+      showProxy(e,false);
       added++;
-    }
-    let moving = false;
-    if (fade) for (const [tree,e] of selected) {
-      if (!e.leaving && e.progress === 1) continue;
-      e.progress = THREE.MathUtils.clamp(e.progress + (e.leaving ? -step : step),0,1);
-      setCoverage(e.chunk.coverage!,e.index,e.progress);
-      moving = true;
-      if (e.progress === 1 && !e.leaving) showProxy(e,false);
-      if (e.progress === 0 && e.leaving) {
-        selected.delete(tree);
-        changed = true;
-      }
     }
     if (changed || added) {
       nearTrees.length = 0;
@@ -533,9 +503,6 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
       }
       batches.forEach((batch,i) => batch.replace(nearByVariant[i]));
     }
-    if (fade && (moving || changed || added)) nearByVariant.forEach((trees,variant) => {
-      trees.forEach((tree,i) => setCoverage(nearCoverage[variant],i,selected.get(tree)!.progress));
-    });
   }
   let warming = false;
   let warmupBeaconChunk: Resident | undefined;
@@ -546,7 +513,7 @@ export async function mountArchipelago(scene: THREE.Scene, seed: number, fixed: 
     if (billboard) billboard.clock.value = time;
     if (Math.hypot(eye.x-lastX,eye.z-lastZ)>24) plan(eye.x,eye.z);
     pump(); refreshAtlas(eye.x,eye.z);
-    if (!warming) updateTrees(eye,time);
+    if (!warming) updateTrees(eye);
     stats.reflectionIslands = stats.reflectionTriangles = 0;
     for (const chunk of land.values()) {
       const d = gap(chunk.spec,eye.x,eye.z);
