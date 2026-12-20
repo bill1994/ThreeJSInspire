@@ -1,16 +1,7 @@
-import { C1_VERTEX_MIP_LOD } from './cascades';
-import { HAZE_CONVERGE_START, HAZE_CONVERGE_END, WATER_OPTICS } from './water-shading';
+import { HAZE_CONVERGE_START, HAZE_CONVERGE_END } from './water-shading';
 import { PAINT_CONSTANTS } from '../bg-cumulus-paint';
 
-export type SeaLook = 'legacy' | 'painted';
-export const parseSeaLook = (raw: string | null): SeaLook => raw === 'painted' ? 'painted' : 'legacy';
-export const SEA_DIAGNOSTICS = ['none', 'detail', 'fine', 'slope', 'reflection', 'road', 'foam'] as const;
-export type SeaDiagnostic = typeof SEA_DIAGNOSTICS[number];
-export function parseSeaDiagnostic(raw: string | null): SeaDiagnostic {
-  return SEA_DIAGNOSTICS.find(value => value === raw) ?? 'none';
-}
-
-/** Base painted recipe, retained for the previous-stage comparison. */
+/** The shipped hand-painted water recipe. */
 export const PAINTED_SEA = {
   slopeGain: 10,
   // 3 m texels (~15 m waves): soften the smallest octave without erasing chop.
@@ -118,23 +109,18 @@ export function paintedMarks(height: number, curvature: number, slope: number, d
   return Math.max(crest * ridge, accent) * activity * fade * broken;
 }
 
-export function seaLookSettings(look: SeaLook, diagnostic: SeaDiagnostic = 'none', refined = true) {
-  const p = look === 'painted';
-  const settings = {
-    painted: p ? 1 : 0,
-    refined: p && refined ? 1 : 0,
-    slopeGain: Number(p ? PAINTED_SEA.slopeGain : WATER_OPTICS.SLOPE_GAIN),
-    c1MinLod: p ? PAINTED_SEA.c1MinLod : 0,
-    detail: p ? PAINTED_SEA.detail : 1,
-    reflection: p ? PAINTED_SEA.reflection : 1,
-    road: p ? PAINTED_SEA.road : 1,
-    foam: p ? PAINTED_SEA.foam : 1,
+/** The painted look is the only shipped sea; the legacy/ablation switches retired. */
+export function seaLookSettings() {
+  return {
+    painted: 1,
+    refined: 1,
+    slopeGain: PAINTED_SEA.slopeGain,
+    c1MinLod: PAINTED_SEA.c1MinLod,
+    detail: PAINTED_SEA.detail,
+    reflection: PAINTED_SEA.reflection,
+    road: PAINTED_SEA.road,
+    foam: PAINTED_SEA.foam,
   };
-  // Independent ablations: geometry, spectrum and quality gates never change.
-  if (diagnostic === 'fine') settings.c1MinLod = C1_VERTEX_MIP_LOD;
-  else if (diagnostic === 'slope') settings.slopeGain = 8;
-  else if (diagnostic !== 'none') settings[diagnostic] = 0;
-  return settings;
 }
 
 /** Mirror of the footprint-widened crest transition in material.ts. */

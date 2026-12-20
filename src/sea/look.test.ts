@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PAINTED_SEA, paintedCrest, paintedHazeWeight, paintedMarks, paintedLightWeights, paintedRippleWeights, parseSeaLook, parseSeaDiagnostic, seaLookSettings } from './look';
+import { PAINTED_SEA, paintedCrest, paintedHazeWeight, paintedMarks, paintedLightWeights, paintedRippleWeights, seaLookSettings } from './look';
 import { paintedSunRoadGain, roadBudget } from './sun-road';
 
 describe('painted sea acceptance contracts', () => {
@@ -55,15 +55,17 @@ describe('painted sea acceptance contracts', () => {
     }
     expect(paintedHazeWeight(NaN,0,1900)).toBe(0);
   });
-  it('keeps the candidate opt-in and diagnostic changes isolated', () => {
-    for (const v of [null, '', 'unknown', 'PAINTED']) expect(parseSeaLook(v)).toBe('legacy');
-    expect(parseSeaLook('painted')).toBe('painted');
-    expect(parseSeaDiagnostic('bad')).toBe('none');
-    const base = seaLookSettings('legacy');
-    for (const d of ['detail', 'fine', 'slope', 'reflection', 'road', 'foam'] as const) {
-      const settings = seaLookSettings('legacy', d);
-      expect(Object.keys(base).filter(k => base[k as keyof typeof base] !== settings[k as keyof typeof base])).toHaveLength(1);
-    }
+  it('ships only the refined painted sea settings', () => {
+    expect(seaLookSettings()).toEqual({
+      painted: 1,
+      refined: 1,
+      slopeGain: PAINTED_SEA.slopeGain,
+      c1MinLod: PAINTED_SEA.c1MinLod,
+      detail: PAINTED_SEA.detail,
+      reflection: PAINTED_SEA.reflection,
+      road: PAINTED_SEA.road,
+      foam: PAINTED_SEA.foam,
+    });
   });
   it('has a bounded, monotonic and continuous crest transition at all footprints', () => {
     for (const aa of [0, 0.01, 0.2, 2]) {

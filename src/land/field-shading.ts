@@ -54,7 +54,6 @@ function meadowAtlas() {
 }
 
 import { aircraftShadow } from '../aircraft-shadow';
-import { surfaceEffect } from '../surface-interaction';
 import { atmosphere,cloudLight } from '../archipelago-light';
 
 export function shadeField(ground:Lambert, blades:Lambert, leaves:Lambert, farTrees:Lambert|undefined,
@@ -70,7 +69,7 @@ export function shadeField(ground:Lambert, blades:Lambert, leaves:Lambert, farTr
   const day=T.smoothstep(-.13,.22,sun.y);
   const dusk=T.smoothstep(.02,.6,sun.y).oneMinus();
   const tint=T.mix(T.vec3(.09,.16,.31),T.vec3(1.0,dusk.mul(-.22).add(1),dusk.mul(-.32).add(1)),day);
-  const air=atmosphere.enabled ? T.smoothstep(200,1550,range).mul(.57) : T.smoothstep(280,1750,range).mul(.44);
+  const air=T.smoothstep(200,1550,range).mul(.57);
   const cloud=cloudLight(T,p,clock,day);
   const normal=T.normalWorldGeometry;
   // Ground and blades use the same height-independent pigment. The signed
@@ -113,7 +112,7 @@ export function shadeField(ground:Lambert, blades:Lambert, leaves:Lambert, farTr
     });
     return response;
   })();
-  const grassWash = surfaceEffect('grass') ? washAt(T.positionWorld).length() : T.float(0);
+  const grassWash = washAt(T.positionWorld).length();
   const soil = T.mix(T.output.rgb.mul(cloud),finish(understory).mul(grassWash.mul(-.24).add(1)),cover);
   ground.outputNode=T.vec4(soil.mul(shadow.oneMinus()),T.output.a);
 
@@ -137,7 +136,7 @@ export function shadeField(ground:Lambert, blades:Lambert, leaves:Lambert, farTr
   const groundY=dx.mul(n.x).add(dz.mul(n.z)).div(n.y.max(.25)).negate();
   const h=shape.y.mul(phase.mul(.22).add(1));
   const breeze=a.x.mul(.08).add(a.z.mul(.06)).sub(clock.mul(1.5)).sin().mul(h).mul(.12);
-  const push=surfaceEffect('grass') ? washAt(a) : T.vec2(0);
+  const push=washAt(a);
   strokes.positionNode=a.add(T.vec3(dx.add(breeze).add(push.x.mul(h)),groundY.add(h.mul(push.length().mul(-.52).add(1))),dz.add(push.y.mul(h))));
   const accent=T.smoothstep(0,1.6,shape.y).mul(.36).sub(.09);
   strokes.fragmentNode=T.vec4(finish(pigment.mul(accent.add(1))).mul(shadow.oneMinus()).mul(grassWash.mul(-.19).add(1)),1);

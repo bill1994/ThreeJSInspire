@@ -137,14 +137,8 @@ export async function initWorld(
   opts?: {
     coast?: import('./sea/material').SeaMaterialOpts['coast'];
     bgVisible?: boolean;
-    relaxedScatter?: boolean;
-    puffLook?: import('./qa').PuffLook;
     bgQuality?: number;
     bgSpatial?: boolean;
-    cloudComposition?: boolean;
-    bgLook?: import('./bg-cumulus-paint').BgLook;
-    bgShape?: import('./bg-cumulus-paint').BgShape;
-    bgReplaceStrips?: boolean;
     /**
      * 标定台（bg-cumulus Task 2）：?bgforce=single 时 main 注入 singleCloudLayout
      * 产出的强制单云布局，原样透传给烘焙层的 forceLayout。标定夹具走构造参数
@@ -178,7 +172,7 @@ export async function initWorld(
   let puffs: PuffLike | null = null;
   try {
     const mod = await import('./puff-cloud');
-    puffs = await mod.initPuffClouds(scene, undefined, undefined, opts?.puffLook, opts?.cloudComposition !== false && opts?.relaxedScatter === false, headlight?.uniforms);
+    puffs = await mod.initPuffClouds(scene, undefined, undefined, 'volume', false, headlight?.uniforms);
   } catch (error) {
     console.error('[world] puff clouds unavailable, sky only:', error);
     puffs = null;
@@ -200,9 +194,9 @@ export async function initWorld(
         seed: 7,
         sunDir: sunDirLive ?? sunDir,
         quality: opts?.bgQuality,
-        look: opts?.bgLook,
-        shape: opts?.bgShape,
-        replaceStrips: opts?.bgReplaceStrips,
+        look: 'form',
+        shape: 'legacy',
+        replaceStrips: true,
         // 标定台（Task 2）：?bgforce=single 的强制单云布局，原样透传。
         forceLayout: opts?.bgForceLayout,
         tiles: opts?.bgSpatial,
@@ -210,7 +204,7 @@ export async function initWorld(
       bgCumulus=baked;
       if(opts?.bgSpatial) {
         const {attachBgCloudField}=await import('./bg-cloud-field');
-        bgField=await attachBgCloudField(scene,baked,opts?.cloudComposition !== false,opts?.relaxedScatter !== false,sunDirLive ?? sunDir);
+        bgField=await attachBgCloudField(scene,baked,true,true,sunDirLive ?? sunDir);
       }
       opts?.onBgVisibilityChange?.(true);
     } catch (error) {

@@ -1,11 +1,5 @@
 import { MathUtils, Vector3 } from 'three';
 
-// QA can isolate any one treatment on the same flight.
-const selection = new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('surfacefx');
-export function surfaceEffect(name: string) {
-  return selection === null || selection === 'all' || selection.split(',').includes(name);
-}
-
 export class FloatContact extends Vector3 {
   strength = 0;
   sampleWater(time: number, skim: number, ground?: (x: number, z: number) => number) {

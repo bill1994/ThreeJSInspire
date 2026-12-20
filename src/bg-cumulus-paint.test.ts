@@ -3,8 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
   PAINT_CONSTANTS,
   BG_DISPLACEMENT,
-  parseBgLook,
-  parseBgShape,
   shadeVariation,
   lightBlend,
   mapPalette,
@@ -22,16 +20,6 @@ const BANDS: readonly [number, number, number][] = [
 const HAZE: [number, number, number] = [0.15, 0.19, 0.31];
 
 describe('isolated cloud experiments', () => {
-  it('missing or invalid switches retain the legacy baseline', () => {
-    for (const raw of [null, '', 'invalid', 'C3']) {
-      expect(parseBgLook(raw)).toBe('legacy');
-      expect(parseBgShape(raw)).toBe('legacy');
-    }
-    expect(parseBgLook('clean')).toBe('clean');
-    expect(parseBgLook('form')).toBe('form');
-    expect(parseBgShape('c3')).toBe('c3');
-  });
-
   it('clean shading removes noise without changing the neutral shade or lit side', () => {
     const colors = mapPalette(BANDS, HAZE);
     const neutral = paintMixJs(0.3, 0.5, 1, 0.4, 1, colors);

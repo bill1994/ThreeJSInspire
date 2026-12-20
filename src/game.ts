@@ -10,7 +10,7 @@
  * testable in node without a renderer.
  */
 import * as THREE from 'three';
-import { FloatContact, surfaceEffect, type FloatPair } from './surface-interaction';
+import { FloatContact, type FloatPair } from './surface-interaction';
 import { initPlane } from './plane';
 import {airframeLight} from './archipelago-light';
 import { initInput, INPUT_EXPO, STEER_RADIUS_PX, STEER_RADIUS_V2_PX, DEADZONE_V2_PX } from './input';
@@ -944,7 +944,7 @@ export async function initGame(opts: {
   const floats: FloatPair = [new FloatContact(), new FloatContact()];
   // The model points +Z before its half turn, so model +X is aircraft left.
   const floatNodes = ['float_r', 'float_l'].map(name => plane!.group.getObjectByName(name));
-  const useFloats = opts.motionRefined && surfaceEffect('water') && floatNodes.every(Boolean);
+  const useFloats = opts.motionRefined && floatNodes.every(Boolean);
   const leftTip = { x: 0, y: 0, z: 0 };
   const rightTip = { x: 0, y: 0, z: 0 };
 

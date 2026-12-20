@@ -1,11 +1,6 @@
 import { Vector4 } from 'three';
 
 export interface Point { x: number; y: number; z: number }
-export const PASSES = {
-  grass: { x: 44, y: 13, z: -302 },
-  canopy: { x: 133, y: 57, z: -256 },
-  sand: { x: 202, y: 10, z: -277 },
-};
 
 // Keep one live endpoint and eight earlier samples. The latest segment always
 // ends at the aircraft, even between commits or at a low rendering cadence.

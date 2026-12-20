@@ -7,7 +7,6 @@ import {
   parseCloudLook,
   parseDebugColor,
   parseDomeVisible,
-  parseDofSourceScale,
   parseHazeLock,
   parseLinearVec3,
   parsePos,
@@ -17,31 +16,9 @@ import {
   parseSeaVisible,
   parseSunOff,
   parseSunSpin,
-  parseToon,
   parseTrackPatch,
   resolveBgVisible,
-  visualQuery,
 } from './qa';
-
-describe('accepted visual defaults', () => {
-  it('keeps the accepted sea and clouds active on short preview URLs', () => {
-    const params = visualQuery('?tod=17&todspeed=0&alt=60');
-    expect(params.get('bglook')).toBe('form');
-    expect(params.get('sealook')).toBe('painted');
-    expect(params.get('pufflook')).toBe('volume');
-    expect(params.get('bgwrite')).toBe('replace');
-    expect(params.get('tod')).toBe('17');
-    expect(params.get('alt')).toBe('60');
-  });
-  it('preserves explicitly selected comparisons and unrelated parameters', () => {
-    const params = visualQuery('?bglook=legacy&sealook=legacy&pufflook=legacy&bgwrite=previous&puff=0');
-    expect(params.get('bglook')).toBe('legacy');
-    expect(params.get('sealook')).toBe('legacy');
-    expect(params.get('pufflook')).toBe('legacy');
-    expect(params.get('bgwrite')).toBe('previous');
-    expect(params.get('puff')).toBe('0');
-  });
-});
 
 describe('parsePos', () => {
   it('解析三数坐标', () => {
@@ -278,46 +255,7 @@ describe('parseSunOff', () => {
 
 // ---- toon-look Phase 1 计划 Task 1：uToon 总闸 -------------------------------------------
 
-describe('parseToon', () => {
-  it.each([
-    ['0', 0], ['1', 1], ['0.35', 0.35], ['0.5', 0.5],
-  ])('?toon=%s → %s', (raw, v) => expect(parseToon(raw)).toBe(v));
-  it('defaults and rejects', () => {
-    expect(parseToon(null)).toBe(0);
-    expect(parseToon(undefined)).toBe(0);
-    expect(parseToon('')).toBe(0);
-    expect(parseToon('abc')).toBe(0);
-    expect(parseToon('1.5')).toBe(1);   // clamp 上界
-    expect(parseToon('-0.2')).toBe(0);  // clamp 下界
-  });
-});
-
 // ---- toon-look Phase 1 计划 Task 4：exportColorState repro 的 toon 段 ----------------------
-
-describe('formatColorRepro — toon 段（toon-look Phase 1 Task 4）', () => {
-  it('toonAmount≠0：URL 加 &toon=、控制台加 qa.setToon(...)（照 haze 段的追加先例）', () => {
-    const repro = formatColorRepro(12.5, -3.25, null, false, null, null, 1);
-    const [url, consoleCmd] = repro.split('\n');
-    expect(url).toContain('&toon=1.0000');
-    expect(consoleCmd).toContain('qa.setToon(1.0000)');
-  });
-
-  it('toonAmount=0：两行命令都省略 toon 段（照 haze null 省略先例——默认画面逐位不变）', () => {
-    const repro = formatColorRepro(0, 8, null, false, null, null, 0);
-    const [url, consoleCmd] = repro.split('\n');
-    expect(url).not.toContain('toon=');
-    expect(consoleCmd).not.toContain('setToon');
-  });
-
-  it('repro round-trip：URL 的 toon= 经 parseToon 回放出同一 toonAmount', () => {
-    for (const amount of [1, 0.35, 0.0421]) {
-      const url = formatColorRepro(0, 8, null, false, null, null, amount).split('\n')[0];
-      const m = /[?&]toon=([0-9.]+)/.exec(url);
-      expect(m).not.toBeNull();
-      expect(parseToon(m![1])).toBe(amount);
-    }
-  });
-});
 
 // ---- bg-cumulus 计划 Task 2：单云标定台（可强制布局）---------------------------------------
 
@@ -327,18 +265,5 @@ describe('parseBgForce', () => {
     expect(parseBgForce('Single')).toBeNull();
     expect(parseBgForce('')).toBeNull();
     expect(parseBgForce(null)).toBeNull();
-  });
-});
-
-describe('?dofscale= capture override', () => {
-  it('accepts 0.25..1 and rejects everything else', () => {
-    expect(parseDofSourceScale('0.5')).toBe(0.5);
-    expect(parseDofSourceScale('1')).toBe(1);
-    expect(parseDofSourceScale('0.25')).toBe(0.25);
-    expect(parseDofSourceScale('0.2')).toBeNull();
-    expect(parseDofSourceScale('1.5')).toBeNull();
-    expect(parseDofSourceScale('')).toBeNull();
-    expect(parseDofSourceScale(null)).toBeNull();
-    expect(parseDofSourceScale('abc')).toBeNull();
   });
 });

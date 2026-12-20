@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { buildPuffVolumeData, puffDensitySample, puffOpticalAlpha, puffPaintJs, PUFF_VOLUME } from './puff-volume';
-import { parsePuffLook } from './qa';
 import { buildPuffGeometry, mulberry32, type PuffLobe } from './puff-shape';
 
 describe('puff volume density', () => {
@@ -43,11 +42,6 @@ describe('puff volume density', () => {
     }
     expect(full).toBeGreaterThan(20);
     geo.dispose();
-  });
-  it('keeps the production default unchanged unless explicitly selected', () => {
-    expect(parsePuffLook(null)).toBe('legacy');
-    expect(parsePuffLook('bad')).toBe('legacy');
-    expect(parsePuffLook('volume')).toBe('volume');
   });
 });
 

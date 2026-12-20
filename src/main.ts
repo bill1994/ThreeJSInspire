@@ -15,8 +15,6 @@
  * visible on screen rather than inferred.
  */
 import * as THREE from 'three';
-import { parseBgLook, parseBgShape } from './bg-cumulus-paint';
-import { parseSeaLook, parseSeaDiagnostic } from './sea/look';
 import { parseHeadlightMode, type HeadlightMode } from './headlight';
 import { createRenderer } from './renderer';
 import { initSunsetLights } from './lights';
@@ -30,36 +28,28 @@ import { SUN_DIRECTION } from './palettes';
 import { dayNightLightDirection } from './daylight';
 import { updateAircraftShadow } from './aircraft-shadow';
 import { atmosphere } from './archipelago-light';
-import { coastEffects, configureCoastEffects } from './coastal-atmosphere';
 import { applySceneGrade } from './scene-grade';
 import { parseFeelMode } from './feel-mode';
 import {
   formatColorRepro,
-  parseBloomThreshold,
   parseCamRaw,
   parseDebugColor,
-  parseDofEnabled,
   parseFov,
   parseHazeLock,
   parseLinearVec3,
-  parsePaletteName,
   parsePos,
-  parsePostFxName,
   parsePuffVisible,
-  parsePuffLook,
   parseSeaDebug,
   parseSeaNoChop,
   parseSeaVisible,
   parseSunOff,
   parseSunSpin,
-  parseToon,
   parseTod,
   parseTodSpeed,
   parseTrackPatch,
   parseBakeQuality,
   parseBgForce,
   resolveBgVisible,
-  visualQuery,
 } from './qa';
 import { moonDirectionFor, resolveStaticTodSun, solarAzimuthFor, solarElevationFor, TOD_DEFAULT_H } from './time-of-day';
 // 标定台夹具（bg-cumulus Task 2）：?bgforce=single 时构造已知云喂给 initWorld。
@@ -76,7 +66,7 @@ import { createFrameStats } from './frame-stats';
 import { sunColorFor } from './sun-color';
 import { initPost, usePost, type PostHandle } from './post';
 import { portraitAspect } from './portrait';
-import { camPreset, palettePreset, paletteToTrackPatch, postPreset } from './visual-presets';
+import { camPreset } from './visual-presets';
 import { initStory, type StoryControllerHandle } from './story/story-controller';
 
 const PORTRAIT = 9 / 16;
@@ -219,32 +209,16 @@ async function boot(): Promise<void> {
   // 启动快照要看到 tod 方向。
   const urlParams = new URLSearchParams(location.search);
   const islandExperiment = {
-    requested: urlParams.get('land') === 'single',
     seed: urlParams.has('seed') && Number.isSafeInteger(Number(urlParams.get('seed'))) ? Number(urlParams.get('seed')) : 20261120,
   };
-  atmosphere.enabled=urlParams.get('atmosphere')!=='0' && urlParams.get('land')==='archipelago';
-  atmosphere.phase=(islandExperiment.seed%241)*.17;
-  const coastEnabled = atmosphere.enabled || (!urlParams.has('land') && urlParams.get('atmosphere') !== '0');
-  configureCoastEffects(coastEnabled, urlParams.get('coastfx'));
+  atmosphere.phase = (islandExperiment.seed % 241) * .17;
   let cloudProximity = 0;
-  const routeName = urlParams.get('pass');
-  const pass = islandExperiment.requested && (routeName === 'grass' || routeName === 'canopy' || routeName === 'sand')
-    ? routeName : null;
-  const route = pass ? (await import('./land/airflow')).PASSES[pass] : null;
-  const look = urlParams.get('grasslook') ?? 'paint';
-  const meadow = look !== 'previous';
-  const fieldSun = meadow && look !== 'meadow' ? sun.direction : undefined;
-  const island = islandExperiment.requested
-    ? await (await import('./land/island')).mountIsland(scene,islandExperiment.seed,!!route || urlParams.get('flora') === 'on',meadow,fieldSun) : null;
-  const landMode = urlParams.get('land');
-  const aerialPass = landMode === 'archipelago' && routeName === 'aerial';
-  const treeParam = urlParams.get('treelook');
-  const treeLook = treeParam === 'baked' || treeParam === 'coastal' ? treeParam : 'original';
-  const fadeTreeLod = urlParams.get('treelod') !== 'hard';
-  const meadowPass = landMode === 'archipelago' && (routeName === 'meadow' || aerialPass);
-  const start = parsePos(urlParams.get('pos')) ?? (aerialPass ? {x:72,y:110,z:275} : meadowPass ? {x:-45,y:16,z:50} : route);
-  const archipelago = landMode === 'archipelago' || landMode === 'cluster'
-    ? await (await import('./land/archipelago')).mountArchipelago(scene,islandExperiment.seed,landMode === 'cluster',start ?? undefined,meadow,fieldSun,treeLook,fadeTreeLod,sun.direction) : null;
+  // The full visual scene is the entry: procedural archipelago, 110 m aerial
+  // approach, hand-painted grass and the pre-generated leaf-cluster oaks with
+  // gradual LOD. No art-direction query parameters are read any more.
+  const START = { x: 72, y: 110, z: 275 };
+  const fieldSun = sun.direction;
+  const archipelago = await (await import('./land/archipelago')).mountArchipelago(scene, islandExperiment.seed, fieldSun);
   let cpuSubmitMs = 0;
   const sunQa = urlParams.get('sun');
   let sunApplied = false;
@@ -271,7 +245,7 @@ async function boot(): Promise<void> {
   const lights = initSunsetLights(scene);
   // ?bg=（?dome= 别名）/?bgq= 解析前移（bg-cumulus Task 5，§裁定 7）：sky 的
   // cloudOn 初值与 world 的烘焙分辨率都要在挂载前知道。
-  const qaParamsEarly = visualQuery(location.search);
+  const qaParamsEarly = new URLSearchParams(location.search);
   const bgVisible = resolveBgVisible(qaParamsEarly.get('bg'), qaParamsEarly.get('dome'));
   const bgQuality = parseBakeQuality(qaParamsEarly.get('bgq'));
   // ?bgforce=single（标定台，bg-cumulus Task 2）：一朵已知 az/el/dist/尺寸的云
@@ -287,22 +261,16 @@ async function boot(): Promise<void> {
     // ⚠️ opts 是 initWorld 的第 5 位形参：挪位不会报错，bgForceLayout 会静默丢失
     // （tsc 全绿但探针永远量不到标定云）——改调用形态前先数参数。
     world = await initWorld(scene, lights.sun, r, sun.direction, {
-      coast: archipelago?.coast ?? island?.coast,
+      coast: archipelago.coast,
       bgVisible,
-      relaxedScatter: qaParamsEarly.get('scatterstage') !== 'previous',
       bgQuality,
-      bgSpatial: qaParamsEarly.get('bgmotion') !== 'fixed' && bgForce !== 'single',
-      cloudComposition: qaParamsEarly.get('cloudlayout') !== 'legacy',
-      bgLook: parseBgLook(qaParamsEarly.get('bglook')),
-      puffLook: parsePuffLook(qaParamsEarly.get('pufflook')),
-      bgShape: parseBgShape(qaParamsEarly.get('bgshape')),
-      bgReplaceStrips: qaParamsEarly.get('bgwrite') === 'replace',
+      bgSpatial: bgForce !== 'single',
       bgForceLayout: bgForce === 'single' ? singleCloudLayout(bgAz, 10, 5000, 2000, 600) : undefined,
       onBgVisibilityChange: (v) => skyTsl?.setCloudOn(v),
     });
     // 云立方换装：uniform 换值零重编译（§裁定 7）；挂载失败 → null = 黑立方占位。
     skyTsl?.setCloudTexture(world.cloudTexture);
-    if (archipelago) world.sea?.attachLandReflection(archipelago.reflections);
+    world.sea?.attachLandReflection(archipelago.reflections);
   } catch (err) {
     console.warn('[porco] world unavailable, sky only', err);
     world = null;
@@ -317,7 +285,7 @@ async function boot(): Promise<void> {
   const qaParams = qaParamsEarly;
 
   const puffVisible = parsePuffVisible(qaParams.get('puff'));
-  const qaPos = parsePos(qaParams.get('pos')) ?? start;
+  const qaPos = parsePos(qaParams.get('pos')) ?? START;
   const sunSpinDegPerSec = parseSunSpin(qaParams.get('sunspin'));
   // ?sunoff=1（门 4 证伪开关）：world.setSunColor 自 bg-cumulus Task 5 起为
   // no-op（旧层太阳色项已随层退场），本通道保留、对新层空转；等效杠杆待
@@ -332,18 +300,14 @@ async function boot(): Promise<void> {
   if (!parseSeaVisible(qaParams.get('sea'))) world?.setSeaVisible(false);
   if (parseSeaDebug(qaParams.get('sea'))) world?.sea?.setDebug(true);
   if (parseSeaNoChop(qaParams.get('sea'))) world?.sea?.setChopGate(false);
-  world?.sea?.setLook(parseSeaLook(qaParams.get('sealook')), parseSeaDiagnostic(qaParams.get('seadiag')), qaParams.get('seastage') !== 'previous');
-  world?.sea?.setCloudReflection(qaParams.get('reflectionstage') !== 'previous' && parseSeaLook(qaParams.get('sealook')) === 'painted');
-  world?.sea?.setNightCloudReflection(qaParams.get('nightreflection') !== 'previous');
-  world?.sea?.setObjectReflection(qaParams.get('objectreflection') !== 'off');
-  world?.sea?.setPuffReflectionSoft(qaParams.get('puffreflection') !== 'previous');
   if (sunOff) world?.setSunColor([0, 0, 0]);
   // ?toon=（toon-look Phase 1 Task 1）：uToon 总闸 0..1，启动期一次注入共享
   // uniform 组（原 dome 链经 getSharedToonUniform 直读；体积层删除后天穹直读）。
   // Task 0 基准帧 A/B 回归证明「注入无副作用」；Task 4 起 syncSun 同时消费
   // toonAmount 作轨道底色层（applyToonLook，只动 cloudBands/cloudHaze）——
   // 总闸数值只在启动与 qa.setToon 两处写。
-  let toonAmount = parseToon(qaParams.get('toon'));
+  // uToon is a debug-panel lever only; the shipped entry is always untinted.
+  let toonAmount = 0;
   setToon(toonAmount);
   // ?tod / ?todspeed（day-night planB Phase 1 Task 1 解析、Task 3 接线）：?tod 的
   // 启动消费已在上方 sun 块裁决过（resolveStaticTodSun，?sun= 胜）；这里的闭包
@@ -362,9 +326,9 @@ async function boot(): Promise<void> {
   setLoadingStage(2, '正在载入飞机');
   try {
     game = await initGame({
-      groundHeight: archipelago?.heightAt ?? island?.terrain.heightAt,
-      mistSeed: coastEffects.drops && world?.sea ? islandExperiment.seed : undefined,
-      motionRefined:qaParams.get('motionstage') !== 'previous',
+      groundHeight: archipelago.heightAt,
+      mistSeed: world?.sea ? islandExperiment.seed : undefined,
+      motionRefined: true,
       headlight: { get: () => world?.headlight?.mode ?? 'off', set: (mode) => selectHeadlightFromUi(mode) },
       timeOfDay: {
         get: () => tod,
@@ -374,14 +338,14 @@ async function boot(): Promise<void> {
       scene,
       camera,
       canvas,
-      startY: spawnAltitude(location.search) ?? (island || archipelago ? 70 : undefined),
+      startY: spawnAltitude(location.search) ?? 70,
       // Free-play chase framing (`?cam=<preset|dist,height>`): distance/height
       // only — fovKick/bankFollow stay director-driven per frame.
       camTuning: camPreset(parseCamRaw(qaParams.get('cam'))) ?? undefined,
       // P1-3: comfort switches (?shake=reduced / ?flash=reduced) ride in on
       // the opts; game fans the shake scale out to feel and caps whiteout.
       comfort: comfortFromQuery(location.search),
-      volumeClouds: parsePuffLook(qaParams.get('pufflook')) === 'volume',
+      volumeClouds: true,
       // 白纱着色读的是启动快照（云侧逻辑，本次范围外）；进云度回传给兜底瓣。
       sunDir: sun.direction,
       onInCloud: (v, cam) => {
@@ -409,23 +373,8 @@ async function boot(): Promise<void> {
       resize();
       post = await initPost(r, scene, camera);
       post.setQuality((world?.quality ?? 'high') === 'high');
-      // Free-play post (`?postfx=<sunset|glowSoft|crisp|noDof>`, `?bloom=<0..1>`,
-      // `?dof=0|1`): preset first, single-knob overrides on top. Unknown preset
-      // names fall back to sunset — the shipped frame is always recoverable.
-      {
-        const presetName = parsePostFxName(qaParams.get('postfx'));
-        if (presetName) post.setFx({ ...postPreset(presetName) });
-        const bloomOverride = parseBloomThreshold(qaParams.get('bloom'));
-        const dofOverride = parseDofEnabled(qaParams.get('dof'));
-        if (bloomOverride !== null || dofOverride !== null) {
-          post.setFx({
-            ...(bloomOverride !== null ? { bloomThreshold: bloomOverride } : {}),
-            ...(dofOverride !== null
-              ? { dof: dofOverride, bokehScale: dofOverride ? 1.1 : 0.6 }
-              : {}),
-          });
-        }
-      }
+      // The shipped look is fixed: Bloom, full-resolution depth of field and
+      // SMAA. Palette, postfx, bloom and dof override switches retired.
       // One quality tier since 2026-12-07: `post.setQuality` is a no-op and the loop's
       // quality-change branch never fires, so there is no tier to hand to the pipeline here.
     } catch (err) {
@@ -438,7 +387,7 @@ async function boot(): Promise<void> {
     `[porco] quality=${world?.quality ?? 'n/a'} post=${post ? 'on' : 'off'}`,
   );
 
-  if (archipelago) await r.compileAsync?.(archipelago.treePreview,camera,scene);
+  await r.compileAsync?.(archipelago.treePreview,camera,scene);
 
   // QA hook: lets an automated browser check read the live scene without a console.
   (window as unknown as Record<string, unknown>).__porco = {
@@ -454,14 +403,14 @@ async function boot(): Promise<void> {
     get game() {
       return game;
     },
-    island, archipelago,
+    archipelago,
   };
 
   // 门 6 的帧时间基线；600 帧约等于 10-20 秒的窗口。
   const frameMs = createFrameStats(600);
   let last = NaN;
   let elapsed = 0;
-  const farField = initFarField(scene, new URLSearchParams(location.search).get('scatterstage') !== 'previous', archipelago?.peakHeight ?? island?.terrain.peakHeight);
+  const farField = initFarField(scene, true, archipelago.peakHeight);
   let lastQuality: 'high' | 'low' = world?.quality ?? 'high';
   // -1 forces one sync on the first frame even for a frozen capture, so sky,
   // light rig and sea all start from the same direction.
@@ -470,7 +419,7 @@ async function boot(): Promise<void> {
   // 杠杆写入，syncSun 在三条件版本门后消费。默认路径（patch null + 未锁）与
   // 原单条件门控行为逐位一致：applyTrackPatch(state, null) 原样返回 state。
   let trackPatch: DebugTrackPatch | null = null;
-  let colorGrade = qaParams.get('colorstage') !== 'previous';
+  let colorGrade = true;
   let hazeLocked = false;
   // 最后一次推送的海霾端点缓存：exportColorState 读这里（S5——不是重算，
   // 锁定后改过端点时重算值会对不上）。锁定时停止推送但缓存保留最后推送值。
@@ -550,8 +499,7 @@ async function boot(): Promise<void> {
       world?.setHazeTargets(haze, awayEdge);
     }
     stars.setOpacity(state.starOpacity);
-    if (awayEdgeNow) archipelago?.setLight(el,awayEdgeNow,hazeNow ?? awayEdgeNow);
-    if (awayEdgeNow) island?.setLight(el,awayEdgeNow);
+    if (awayEdgeNow) archipelago.setLight(el,awayEdgeNow,hazeNow ?? awayEdgeNow);
     world?.setCloudPalette(state.cloudBands, state.cloudHaze);
     // 云的太阳色随仰角走（复审 I1）：夜档不能拿一块黄昏暖色。
     // ?sunoff=1 时跳过——启动那次 [0,0,0] 才不会被逐帧轨道色盖回去。
@@ -620,9 +568,8 @@ async function boot(): Promise<void> {
     // along with the camera or the camera simply leaves the world behind.
     const plane = game?.pose();
     if (plane) updateAircraftShadow(plane);
-    if (plane) world?.sea?.updateSkim?.(stepDt,plane,archipelago?.heightAt ?? island?.terrain.heightAt);
-    if (plane) archipelago?.update(elapsed,plane,camera.position,world?.quality === 'high');
-    if (plane) island?.flora?.update(elapsed,plane,camera.position,world?.quality === 'high');
+    if (plane) world?.sea?.updateSkim?.(stepDt,plane,archipelago.heightAt);
+    if (plane) archipelago.update(elapsed,plane,camera.position,world?.quality === 'high');
     // Full 3D tow: the dome shades with normalize(positionWorld - cameraPosition),
     // so its centre must sit exactly on the eye or the painted sky and the sea's
     // reflected sky differ by a fixed vertical parallax.
@@ -722,17 +669,6 @@ async function boot(): Promise<void> {
     setTodSpeed(x: number): void {
       todSpeed = Math.max(x, 0);
     },
-    // ---- free-play runtime levers (2026-11-13 loosening) ----
-    // Palette / post / cam presets at runtime — same paths as the URL knobs.
-    // `setPalette(null)` clears back to the shipped sunset (patch null).
-    setPalette(name: string | null): void {
-      const key = palettePreset(name);
-      trackPatch = key && key !== 'sunset' ? paletteToTrackPatch(key) : null;
-      patchVersion += 1;
-    },
-    setPostFx(name: string | null): void {
-      post?.setFx({ ...postPreset(name) });
-    },
     // ---- debug color panel levers（计划 2026-11-09 Task 1；表现层只经这组
     // 杠杆，不直碰 uniform / world 句柄——R13）----
     // 轨道补丁：整字段替换语义；写闭包并递增 patchVersion，下一个 syncSun 生效。
@@ -764,7 +700,7 @@ async function boot(): Promise<void> {
       hazeNow = haze;
       awayEdgeNow = awayEdge;
       world?.setHazeTargets(haze, awayEdge);
-      archipelago?.setLight(sun.snapshot().elevationDeg, awayEdge, haze);
+      archipelago.setLight(sun.snapshot().elevationDeg, awayEdge, haze);
     },
     // 复现闭环（R14）：haze/awayEdge 读闭包缓存而非重算（S5——锁定后改过端点
     // 时，重算只代表「若未锁定本该推送的值」，对不上画面）。
@@ -785,7 +721,7 @@ async function boot(): Promise<void> {
         haze: hazeNow,
         awayEdge: awayEdgeNow,
         toon: toonAmount,
-        repro: formatColorRepro(snap.azimuthDeg, snap.elevationDeg, trackPatch, hazeLocked, hazeNow, awayEdgeNow, toonAmount)
+        repro: formatColorRepro(snap.azimuthDeg, snap.elevationDeg, trackPatch, hazeLocked, hazeNow, awayEdgeNow)
           .replace('\n', `&colorstage=${colorGrade ? 'refined' : 'previous'}\nqa.setColorGrade(${colorGrade}); `),
       };
     },
@@ -817,9 +753,7 @@ async function boot(): Promise<void> {
       return {
         revision: version,
         islandExperiment,
-        archipelago: archipelago?.stats ?? null,
-        land: island?.counts ?? null,
-        vegetation: island?.flora?.stats ?? null,
+        archipelago: archipelago.stats,
         backend: 'WebGPU', // createRenderer verifies the initialized backend.
         cssSize: [canvas.clientWidth, canvas.clientHeight],
         post: Boolean(post),
@@ -870,7 +804,6 @@ async function boot(): Promise<void> {
     if (qaFrozen) { previewFrames = 1; if (previewFrame === null) previewFrame = requestAnimationFrame(renderTimePreview); }
   };
   selectTimeFromUi = (h) => {
-    qa.setPalette(null);
     qa.lockHaze(false);
     qa.setTod(h);
     // Frozen labs have no animation loop. Yield real frames so Three's frame-
@@ -887,15 +820,9 @@ async function boot(): Promise<void> {
   // qaParams 块（启动早期）时 qa 还没定义（S13/TDZ）。顺序固定先端点后锁：
   // 先锁会把首帧 syncSun 的端点推送挡掉，海面拿的是模块默认端点（S4）。
   // 解析失败一律 null + console.warn，绝不抛错中断启动。
-  // ?palette=<sunset|roseDawn|tealNoon|violetDusk> free-play entry (2026-11-13):
-  // preset patch underneath, explicit ?trackpatch on top (user patch wins).
-  // `sunset` (or unknown) = no patch = shipped frame, bit-for-bit.
-  const paletteName = palettePreset(parsePaletteName(qaParams.get('palette')));
-  const palettePatch = paletteName && paletteName !== 'sunset' ? paletteToTrackPatch(paletteName) : null;
+  // Debug-only track patch. Palette/post presets retired.
   const urlPatch = parseTrackPatch(qaParams.get('trackpatch'));
-  const combinedPatch = palettePatch || urlPatch
-    ? { ...(palettePatch ?? {}), ...(urlPatch ?? {}) }
-    : null;
+  const combinedPatch = urlPatch;
   if (combinedPatch) {
     qa.setTrackPatch(combinedPatch);
   } else if (qaParams.get('trackpatch') !== null) {
@@ -928,10 +855,15 @@ async function boot(): Promise<void> {
   }
 
   try {
+    // The shipped entry is the free-flight visual scene. Story stays intact and
+    // opens only when explicitly requested (`?mode=story` or a `?frag=` index).
+    const storyParams = new URLSearchParams(location.search);
+    const storyRequested = storyParams.get('mode') === 'story' || storyParams.has('frag');
+    if (!storyRequested) storyParams.set('mode', 'free');
     story = initStory({
       scene,
-      search: location.search,
-      groundHeight: archipelago?.heightAt ?? island?.terrain.heightAt,
+      search: `?${storyParams.toString()}`,
+      groundHeight: archipelago.heightAt,
       setSkyHours: (h) => qa.setTod(h),
       setSkyPatch: (p) => qa.setTrackPatch(p),
       setHudVisible: (v) => game?.setHudVisible(v),
@@ -946,15 +878,9 @@ async function boot(): Promise<void> {
 
   if (!qaFrozen) {
     let recordFlightFrame: ((now: number, z: number) => void) | undefined;
-    if (meadowPass && canvas.parentElement) {
+    if (urlParams.get('frameprobe') === '1' && canvas.parentElement) {
       const controls = await import('./land/pass-controls');
-      if (urlParams.get('frameprobe') === '1') recordFlightFrame = controls.mountFlightFrameProbe(canvas.parentElement);
-      controls.mountMeadowControls(canvas.parentElement,look);
-      if (aerialPass) controls.mountTreeControls(canvas.parentElement,treeLook);
-      if (treeLook === 'baked') controls.mountTreeLodControls(canvas.parentElement,fadeTreeLod,aerialPass);
-    }
-    if (pass && canvas.parentElement) {
-      (await import('./land/pass-controls')).mountPassControls(canvas.parentElement, pass);
+      recordFlightFrame = controls.mountFlightFrameProbe(canvas.parentElement);
     }
     setLoadingStage(4, '正在预热飞行画面');
     const queue = r.backend?.device?.queue;
@@ -967,9 +893,9 @@ async function boot(): Promise<void> {
       ? puffField.children.filter((child): child is THREE.Mesh => (child as THREE.Mesh).isMesh)
       : [];
     const headlight = world?.headlight;
-    if (puffs.length || archipelago || headlight || story) {
+    if (puffs.length || headlight || story) {
       // Warm the live render passes while the loading screen covers the view.
-      const restoreArchipelago = archipelago?.stageWarmup();
+      const restoreArchipelago = archipelago.stageWarmup();
       const restoreBeam = headlight?.stageBeamWarmup();
       const restoreMarker = story?.stageMarkerWarmup?.();
       const fieldHidden = puffField?.visible === false;

@@ -32,8 +32,8 @@ import { SkimField } from './skim-field';
 import { COAST_MAP } from './coast-map';
 import { shoreWave, wetSandTint } from './shore-wave';
 import type { Node, UniformNode } from 'three/webgpu';
-import { cloudLight,atmosphere } from '../archipelago-light';
-import { coastEffects, marineHaze, marineTint, SEA_WIND_ANGLE as SPECTRUM_WIND_DIR_RAD, windWater } from '../coastal-atmosphere';
+import { cloudLight, atmosphere } from '../archipelago-light';
+import { marineHaze, marineTint, SEA_WIND_ANGLE as SPECTRUM_WIND_DIR_RAD, windWater } from '../coastal-atmosphere';
 
 import { SEA_BAND_THRESHOLDS } from './bands';
 import { C1_VERTEX_MIP_LOD, CASCADES } from './cascades';
@@ -49,7 +49,7 @@ import type { Vec3 } from '../sky-track';
 import { SUN_ROAD } from './sun-road';
 import { CREST_REFERENCE_METRES, HAZE_CONVERGE_END, HAZE_CONVERGE_START, WATER_OPTICS } from './water-shading';
 import { skyColorTsl } from '../sky-webgpu';
-import { PAINTED_SEA, SEA_REFINEMENT, seaLookSettings, type SeaLook, type SeaDiagnostic } from './look';
+import { PAINTED_SEA, SEA_REFINEMENT, seaLookSettings } from './look';
 import { PAINT_CONSTANTS } from '../bg-cumulus-paint';
 import { DAYLIGHT } from '../daylight';
 import { HEADLIGHT, headlightFieldTsl, type HeadlightUniforms } from '../headlight';
@@ -138,7 +138,6 @@ export interface SeaOcean {
   setQuality(high: boolean): void;
   setVisible(visible: boolean): void;
   setDebug(on: boolean): void;
-  setLook(look: SeaLook, diagnostic?: SeaDiagnostic, refined?: boolean): void;
   setCloudReflection(on: boolean): void;
   setNightCloudReflection(on: boolean): void;
   attachLandReflection(root: THREE.Group): void;
@@ -287,7 +286,7 @@ export async function buildSeaMaterial(opts: SeaMaterialOpts): Promise<any> {
   // P2-3: the plane's speed, pushed per frame by update() (default 0 =
   // today's look). Lifts the sun-road sparkle cores 15% at full speed.
   const speedU = uniform(0);
-  const lookU = Object.fromEntries(Object.entries(seaLookSettings('legacy'))
+  const lookU = Object.fromEntries(Object.entries(seaLookSettings())
     .map(([key, value]) => [key, uniform(value)]));
 
   // --- vertex: world-mod displacement at this ring's mip level --------------
@@ -519,11 +518,11 @@ export async function buildSeaMaterial(opts: SeaMaterialOpts): Promise<any> {
   const waveAA = tsl.fwidth(paintHeight);
   const windSlope = paintSlope.dot(vec2(Math.sin(SPECTRUM_WIND_DIR_RAD), -Math.cos(SPECTRUM_WIND_DIR_RAD)));
   const clock = opts.clock ?? float(0);
-  const windField = coastEffects.wind ? windWater(tsl, worldXZ, clock, atmosphere.phase) : null;
+  const windField = windWater(tsl, worldXZ, clock, atmosphere.phase);
   const openWater = offshore ? smoothstep(18, COAST_MAP.offshore - 2, offshore) : float(1);
   const windReach = openWater.mul(lookU.painted).mul(smoothstep(350, 830, distance).oneMinus());
-  const band = windField?.band ?? float(1);
-  const strokeGain = windField ? mix(1, mix(0.28, 1.48, band), windReach) : float(1);
+  const band = windField.band;
+  const strokeGain = mix(1, mix(0.28, 1.48, band), windReach);
   const windSlopeAA = tsl.fwidth(windSlope);
   const shoulder = float(1).sub(smoothstep(float(PAINTED_SEA.rippleSlope[0]).sub(windSlopeAA),
     float(PAINTED_SEA.rippleSlope[1]).add(windSlopeAA), windSlope.abs()));
@@ -727,10 +726,8 @@ export async function buildSeaMaterial(opts: SeaMaterialOpts): Promise<any> {
   // Local landing light uses the same world-space cone as cloud paint and air.
   const airLight=cloudLight(tsl,worldXZ,clock,daylight);
   let localWater = withRoad.mul(airLight);
-  if(atmosphere.enabled){
-    const gust=worldXZ.x.mul(.063).add(worldXZ.y.mul(.029)).sub(clock.mul(.87)).sin();
-    localWater=localWater.add(crestTop.mul(smoothstep(.6,1,gust)).mul(daylight).mul(.016));
-  }
+  const gust=worldXZ.x.mul(.063).add(worldXZ.y.mul(.029)).sub(clock.mul(.87)).sin();
+  localWater=localWater.add(crestTop.mul(smoothstep(.6,1,gust)).mul(daylight).mul(.016));
   if (opts.headlight) {
     const incidence = normalBase.dot(opts.headlight.direction.negate()).max(0).mul(0.65).add(0.35);
     const localLight = headlightFieldTsl(tsl, positionWorld, opts.headlight).mul(incidence).mul(0.32);
@@ -801,10 +798,8 @@ export async function buildSeaMaterial(opts: SeaMaterialOpts): Promise<any> {
       .mul(fres.clamp(0,1).mul(0.2).add(0.46)).mul(lookU.painted);
     localWater=localWater.mul(float(1).sub(sample.a.mul(weight))).add(sample.rgb.mul(weight));
   }
-  if (coastEffects.haze) {
-    const tint = marineTint(tsl, sunU, hazeU.haze, hazeU.awayEdge);
-    localWater = mix(localWater, tint, marineHaze(tsl, distance, sunU.y).mul(lookU.painted));
-  }
+  const tint = marineTint(tsl, sunU, hazeU.haze, hazeU.awayEdge);
+  localWater = mix(localWater, tint, marineHaze(tsl, distance, sunU.y).mul(lookU.painted));
   const withHaze = mix(localWater, hazeCol, hazeAmount);
 
   // ?sea=debug: flat false-colour bands for coverage measurement.
@@ -1059,12 +1054,6 @@ export async function initSea(
     },
     setDebug(on: boolean): void {
       for (const bits of materialBits) bits.debugUniform.value = on ? 1 : 0;
-    },
-    setLook(look: SeaLook, diagnostic: SeaDiagnostic = 'none', refined = true): void {
-      const settings = seaLookSettings(look, diagnostic, refined);
-      for (const bits of materialBits) {
-        for (const [key, value] of Object.entries(settings)) bits.lookU[key].value = value;
-      }
     },
     setPuffReflectionSoft(on: boolean): void { objectReflection.setPuffSoftness(on); },
     setPuffReflectionSteps(cap: { value: number } | null): void { objectReflection.setPuffReflectionSteps(cap); },

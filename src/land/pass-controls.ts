@@ -1,47 +1,6 @@
-import type { PASSES } from './airflow';
-
-function mountRouteLinks(frame: HTMLElement, title: string, parameter: string,
-  options: Record<string,string>, current: string) {
-  const nav = document.createElement('nav');
-  nav.setAttribute('aria-label',title);
-  nav.style.cssText = 'position:absolute;bottom:max(8px,env(safe-area-inset-bottom));right:8px;z-index:11;display:flex;gap:2px;background:#253033db;border-radius:6px;padding:2px;font:13px/1.4 system-ui';
-  for (const [value,label] of Object.entries(options)) {
-    const link = document.createElement('a');
-    const url = new URL(location.href);
-    url.searchParams.delete('pos');
-    url.searchParams.set(parameter,value);
-    link.href = url.href;
-    link.style.cssText = 'color:#fff6dc;text-decoration:none;padding:7px 9px;border-radius:4px';
-    link.textContent = value === current ? '重飞' + label : label;
-    if (value === current) {
-      link.setAttribute('aria-current','page');
-      link.style.background = '#556658';
-    }
-    nav.append(link);
-  }
-  frame.append(nav);
-  return nav;
-}
-
-export function mountPassControls(frame: HTMLElement, current: keyof typeof PASSES) {
-  mountRouteLinks(frame,'单岛低空试飞','pass',{grass:'草坡',canopy:'树冠',sand:'沙滩'},current);
-}
-
-export function mountMeadowControls(frame: HTMLElement, look: string) {
-  mountRouteLinks(frame,'草坡对照航线','grasslook',{meadow:'上版草坡',paint:'手绘草坡'},look);
-}
-
-export function mountTreeControls(frame: HTMLElement, current: string) {
-  const nav = mountRouteLinks(frame,'树形对照航线','treelook',
-    {original:'原版树',coastal:'风偏阔叶树',baked:'预生成叶簇树'},current);
-  nav.style.bottom = 'calc(max(8px,env(safe-area-inset-bottom)) + 40px)';
-}
-
-export function mountTreeLodControls(frame: HTMLElement, fade: boolean, hasTreeControls: boolean) {
-  const nav = mountRouteLinks(frame,'远近树过渡','treelod',
-    {hard:'硬切',fade:'渐变'},fade ? 'fade' : 'hard');
-  nav.style.bottom = 'calc(max(8px,env(safe-area-inset-bottom)) + '+(hasTreeControls ? 80 : 40)+'px)';
-}
+// Only the optional flight-frame probe remains here: every art-direction
+// comparison nav (tree look, tree LOD, grass look, single-island passes) retired
+// when the latest visuals became the sole shipped scene.
 
 export function mountFlightFrameProbe(frame: HTMLElement) {
   const panel = document.createElement('details');

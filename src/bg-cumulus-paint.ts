@@ -17,8 +17,6 @@ type Vec3In = readonly [number, number, number];
 /** Independent experiments: remove paint noise without changing the silhouette. */
 export type BgLook = 'legacy' | 'clean' | 'form';
 export type BgShape = 'legacy' | 'c3' | 'smooth';
-export const parseBgLook = (raw: string | null): BgLook => raw === 'clean' || raw === 'form' ? raw : 'legacy';
-export const parseBgShape = (raw: string | null): BgShape => raw === 'c3' || raw === 'smooth' ? raw : 'legacy';
 export const BG_DISPLACEMENT = {
   legacy: { freq1: 2.7, amp1: 1, freq2: 7.3, amp2: 0.36, gain: 0.5, shift: -0.55 },
   c3: { freq1: 1.35, amp1: 0.6, freq2: 2.7, amp2: 0.2, gain: 0.25, shift: -0.3 },

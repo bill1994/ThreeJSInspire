@@ -45,8 +45,7 @@ describe('distant cloud reflection', () => {
       render: vi.fn(),
     };
     const reflection = await initCloudReflection(renderer);
-    reflection.update(scene, eye, 0); expect(renderer.render).not.toHaveBeenCalled();
-    reflection.stage.value = 1;
+    // Cloud reflection is on by default now that the legacy sea look retired.
     reflection.update(scene, eye, 0); expect(renderer.render).toHaveBeenCalledTimes(6);
     reflection.update(scene, eye, 0.1); expect(reflection.captures).toBe(1);
     reflection.update(scene, eye, 0.26); expect(reflection.captures).toBe(2);

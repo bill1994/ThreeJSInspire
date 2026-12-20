@@ -10,21 +10,9 @@
  */
 import type { DebugTrackPatch, Vec3 } from './sky-track';
 
-export type PuffLook = 'legacy' | 'volume';
-/** Low-level parser retains explicit legacy support for comparison fixtures. */
-export const parsePuffLook = (s: string | null): PuffLook => s === 'volume' ? 'volume' : 'legacy';
-
-/** Accepted art direction at the app entry point, including short preview URLs.
- * Explicit experiment parameters always win; parsers can keep their legacy contracts.
- */
-export function visualQuery(search: string): URLSearchParams {
-  const params = new URLSearchParams(search);
-  const defaults = { bglook: 'form', sealook: 'painted', pufflook: 'volume', bgwrite: 'replace' };
-  for (const [key, value] of Object.entries(defaults)) {
-    if (!params.has(key)) params.set(key, value);
-  }
-  return params;
-}
+// The accepted art direction is no longer selected through query parameters:
+// the entry always mounts it. visualQuery and the look parsers retired with the
+// rejected comparison modes.
 
 export interface Pos {
   x: number;
@@ -194,8 +182,8 @@ const vec3Array = (v: Vec3): string => `[${f4(v[0])},${f4(v[1])},${f4(v[2])}]`;
  * 线性浮点一律 `toFixed(4)`；haze/awayEdge 为 null 时省掉 `haze/away` 两段，
  * 控制台也不追加 `setHazeEndpoints`——回放「未锁定」的默认路径；patch 为 null
  * 时同样省掉整个 `trackpatch` 段（fresh URL 加载即默认轨道，语义等价）；
- * toonAmount 为 0 时省掉 `&toon=` / `qa.setToon(...)` 整段（toon-look Phase 1
- * Task 4，同一省略先例——0 就是默认画面，回放 fresh URL 语义等价）。
+ * The retired `?toon=` repro section is gone: the debug panel's runtime slider
+ * is not a URL option any more.
  */
 export function formatColorRepro(
   azDeg: number,
@@ -204,21 +192,18 @@ export function formatColorRepro(
   hazeLocked: boolean,
   haze: Vec3 | null,
   awayEdge: Vec3 | null,
-  toonAmount = 0,
 ): string {
   const url =
     `?sun=${f4(azDeg)},${f4(elDeg)}` +
     (patch ? `&trackpatch=${encodeURIComponent(JSON.stringify(patch))}` : '') +
     `&hazelock=${hazeLocked ? 1 : 0}` +
     (haze ? `&haze=${vec3Param(haze)}` : '') +
-    (awayEdge ? `&away=${vec3Param(awayEdge)}` : '') +
-    (toonAmount !== 0 ? `&toon=${f4(toonAmount)}` : '');
+    (awayEdge ? `&away=${vec3Param(awayEdge)}` : '');
   const consoleCmd =
     `qa.setSun(${f4(azDeg)}, ${f4(elDeg)}); ` +
     `qa.setTrackPatch(${JSON.stringify(patch)}); ` +
     `qa.lockHaze(${hazeLocked});` +
-    (haze && awayEdge ? ` qa.setHazeEndpoints(${vec3Array(haze)},${vec3Array(awayEdge)});` : '') +
-    (toonAmount !== 0 ? ` qa.setToon(${f4(toonAmount)});` : '');
+    (haze && awayEdge ? ` qa.setHazeEndpoints(${vec3Array(haze)},${vec3Array(awayEdge)});` : '');
   return `${url}\n${consoleCmd}`;
 }
 
@@ -248,72 +233,9 @@ export function parseSunOff(raw: string | null | undefined): boolean {
   return raw === '1';
 }
 
-// ---- toon-look Phase 1 计划 Task 1：uToon 总闸 ---------------------------------------------
-
-/**
- * `?toon=<0..1>` → 三渲二总闸强度。与 parseSunSpin 同一套数字纪律，但语义不同：
- * toon 的有效域就是 [0,1]，越界数字是「超范围」而不是「垃圾」——clamp 而不是
- * 拒绝（'1.5'→1、'-0.2'→0）。缺省、空串、非有限数一律 0：默认画面逐位不变。
- * 消费接线在 sky-webgpu 共享 uniform 组（uToon，本任务注入、下游 Task 2/3 接）。
- */
-export function parseToon(raw: string | null | undefined): number {
-  if (typeof raw !== 'string' || raw.length === 0) return 0;
-  const value = Number(raw);
-  if (!Number.isFinite(value)) return 0;
-  return Math.min(Math.max(value, 0), 1);
-}
-
-// ---- free-play visual presets (2026-11-13 loosening) -------------------------------
-// `?palette=<sunset|roseDawn|tealNoon|violetDusk>` — unknown/null → null (shipped
-// sunset, no patch). `?postfx=<sunset|glowSoft|crisp|noDof>` — same discipline.
-// `?bloom=<0..1>` — single-knob threshold override (validated, else null).
-// `?dof=0|1` — honest DOF on/off (null = preset decides). `?cam=<preset|dist,height>`
-// — chase framing override, partial allowed (`?cam=18,` keeps height).
-// `?fov=<30..100>` — base vertical FOV override (portrait default 60).
-
-/** `?palette=<name>` → preset key, else null (no patch = shipped sunset). */
-export function parsePaletteName(raw: string | null | undefined): string | null {
-  if (typeof raw !== 'string' || raw.length === 0) return null;
-  const name = raw.trim();
-  return name === 'sunset' || name === 'roseDawn' || name === 'tealNoon' || name === 'violetDusk'
-    ? name
-    : null;
-}
-
-/** `?postfx=<name>` → preset key, else null (shipped sunset). */
-export function parsePostFxName(raw: string | null | undefined): string | null {
-  if (typeof raw !== 'string' || raw.length === 0) return null;
-  const name = raw.trim();
-  return name === 'sunset' || name === 'glowSoft' || name === 'crisp' || name === 'noDof'
-    ? name
-    : null;
-}
-
-/** `?bloom=<0..1>` → threshold override, else null (never throws). */
-export function parseBloomThreshold(raw: string | null | undefined): number | null {
-  if (typeof raw !== 'string' || raw.length === 0) return null;
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value < 0 || value > 1) return null;
-  return value;
-}
-
-/** `?dof=0|1` → false/true, else null (preset decides). */
-export function parseDofEnabled(raw: string | null | undefined): boolean | null {
-  if (raw === '0') return false;
-  if (raw === '1') return true;
-  return null;
-}
-
-/**
- * `?dofscale=<0.25..1>` → source-resolution scale override for the DOF chain, else null
- * (shipped 0.5). Exists so a capture can measure half-res against full-res in one session
- * instead of comparing two runs across thermal/driver state.
- */
-export function parseDofSourceScale(raw: string | null | undefined): number | null {
-  if (typeof raw !== 'string' || raw.length === 0) return null;
-  const value = Number(raw);
-  return Number.isFinite(value) && value >= 0.25 && value <= 1 ? value : null;
-}
+// Retired free-play look overrides: palette/post presets, bloom/dof overrides,
+// ?toon and ?dofscale. The shipped look is the only one exposed at the entry.
+// Camera framing (?cam, ?fov) and flight feel (?feel) remain tuning diagnostics.
 
 /** `?cam=<preset|dist,height>` → raw string passthrough (resolved in visual-presets). */
 export function parseCamRaw(raw: string | null | undefined): string | null {

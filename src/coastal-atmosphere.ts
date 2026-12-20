@@ -2,15 +2,7 @@ import type { Color, Vector3 } from 'three';
 import type * as TSL from 'three/tsl';
 import type { Node, NodeMaterial } from 'three/webgpu';
 
-export const coastEffects = { haze: false, wind: false, drops: false };
 export const SEA_WIND_ANGLE = 0.212; // Radians from -Z toward +X, shared with the wave spectrum.
-
-export function configureCoastEffects(enabled: boolean, selection: string | null) {
-  const names = new Set((selection ?? 'all').split(',').map(name => name.trim()));
-  for (const name of ['haze', 'wind', 'drops'] as const) {
-    coastEffects[name] = enabled && (names.has('all') || names.has(name));
-  }
-}
 
 export interface CoastalLight {
   sun: Vector3;

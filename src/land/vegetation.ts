@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { surfaceEffect } from '../surface-interaction';
 import { FlightTrail, type Point } from './airflow';
 import { GRID, seededRandom, type createTerrain } from './terrain';
 import type { FieldLight } from './field-shading';
@@ -89,7 +88,7 @@ export async function plantIsland(group: THREE.Group, terrain: Terrain, trees: I
           .mul(T.smoothstep(isGrass ? 12 : 6, isGrass ? 27 : 21, nearest.y.sub(p.y).abs()).oneMinus())
           .mul(age.mul(-2.6).exp());
         // The nearest side of the crown catches the wing wash first.
-        const wingBand = !isGrass && surfaceEffect('trees')
+        const wingBand = !isGrass
           ? T.smoothstep(0, 5, delta.dot(sideways).abs()).mul(1.1).add(.8) : T.float(1);
         T.If(kick.greaterThan(strongest), () => {
           strongest.assign(kick);

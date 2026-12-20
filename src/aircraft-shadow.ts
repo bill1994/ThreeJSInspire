@@ -1,6 +1,5 @@
 import { Vector3 } from 'three';
 import type * as TSL from 'three/tsl';
-import { surfaceEffect } from './surface-interaction';
 
 // Both receivers see the same pose for the entire render, including reflection passes.
 const center = new Vector3(0, 1e6, 0);
@@ -14,7 +13,6 @@ export function updateAircraftShadow(p: {x:number; y:number; z:number; yaw?:numb
 
 export function aircraftShadow(T: typeof TSL, sun: ReturnType<typeof TSL.uniform<'vec3', Vector3>>,
   receiverY = T.positionWorld.y) {
-  if (!surfaceEffect('shadow')) return T.float(0);
   const plane = T.uniform(center), axes = T.uniform(orientation);
   const gap = plane.y.sub(receiverY).max(0);
   const offset = gap.div(sun.y.max(.23)).min(23);

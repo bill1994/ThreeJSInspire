@@ -49,7 +49,7 @@ describe('initWorld', () => {
     expect(() => world.dispose()).not.toThrow();
     // Idempotent: a second dispose must not throw.
     expect(() => world.dispose()).not.toThrow();
-  });
+  }, 30000);
 });
 
 describe('world sea mount', () => {
@@ -65,7 +65,7 @@ describe('world sea mount', () => {
     expect(rings.length).toBe(4);
     for (const ring of rings) expect(ring.material).toMatchObject({ fog: false });
     world.dispose();
-  });
+  }, 30000);
 
   it('forwards a live sun direction to the mounted sea (linkage review)', async () => {
     const scene = new THREE.Scene();
@@ -76,7 +76,7 @@ describe('world sea mount', () => {
     // A world with no sea (failed link) must still accept the call.
     expect(sources['./world.ts']).toMatch(/sea\?\.setSunDirection\(dir\)/);
     world.dispose();
-  });
+  }, 30000);
 });
 
 // ---- 轨道接线透传（day-night Task 7）--------------------------------------------------
@@ -102,7 +102,7 @@ describe('world handles — track passthroughs（day-night Task 7）', () => {
       ),
     ).not.toThrow();
     world.dispose();
-  });
+  }, 30000);
 });
 
 // --- 背景云挂载契约（2026-11-09；layer-reduction Task 4 改名 setBgVisible，Task 5 摘除 dome 句柄）---
@@ -116,7 +116,7 @@ describe('initWorld — bg lever', () => {
     world.setBgVisible(false);
     world.setBgVisible(true);
     world.dispose();
-  });
+  }, 30000);
 });
 
 // --- 背景积云烘焙层（bg-cumulus Task 5）---

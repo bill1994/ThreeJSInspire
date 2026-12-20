@@ -44,7 +44,8 @@ import {
 import { FLIGHT } from './game';
 import type { CloudBlob } from './in-cloud';
 import { interiorOpacity01 } from './in-cloud';
-import type { PuffLook } from './qa';
+/** Internal only: the shipped entry always uses the volumetric path. */
+type PuffLook = 'legacy' | 'volume';
 import { dayNightLightDirection } from './daylight';
 import {
   PUFF_DEFAULT_DETAIL,
@@ -206,7 +207,7 @@ export async function initPuffClouds(
   scene: THREE.Scene,
   seed = 7,
   count: number = PUFF_COUNT_HIGH,
-  look: PuffLook = 'legacy',
+  look: PuffLook = 'volume',
   composed = true,
   headlight?: HeadlightUniforms,
 ): Promise<PuffHandle> {

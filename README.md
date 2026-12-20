@@ -3,8 +3,13 @@
 竖屏（720 × 1280）日落空战原型。Three.js r186，WebGPU 优先、WebGL2 自动回退
 （同一套 TSL 代码，WebGL2 走 `forceWebGL`）。飞机模型由 Blender 构建并导出为单文件 GLB。
 
-> **当前开发线：`new-reset`（2026-12-07）。只有最高一档画质，没有自动降档；默认地址进剧情《正午之前》，
-> 带 `?mode=free` 或任何 `?land=` 地址进自由飞行。** 下面的 11 月记录按时间保留。
+> **当前开发线：`feat/latest-visuals-default`（基于 `new-reset`）。只有最高一档画质，没有自动降档。
+> 默认地址直接进入完整视觉场景的自由飞行：程序化群岛、110 m 高空越岸进场航线、手绘草坡、
+> 预生成叶簇树（远近渐变 LOD）、海岸大气与全部地表交互；手绘海面、体积近景云、form 背景积云、
+> 海面反射与 Bloom / 全分辨率景深 / SMAA 后处理全部默认开启，不需要任何 URL 参数。**
+> 剧情《正午之前》仍完整保留，只有显式带 `?mode=story` 或 `?frag=<1..22>` 时才进入。
+> 旧的树形/树 LOD/草坡对照、单岛与其它航线、legacy 海面与云、调色/后处理预设等选项已废弃，
+> 传入也不会生效。下面的 11 月记录按时间保留。
 > 2026-11-06 做了一次删除型重构：删光海面（`src/sea/`、`sun-road.ts`、`SEA_PALETTE`）、穹顶云
 > 残留（`CLOUD_PALETTE`、穹顶雾常量）与相关文档/证据，近景 puff 云没动。
 > 2026-11-07 海面按 [`stylized-fft-ocean.md`](docs/superpowers/plans/2026-11-06-stylized-fft-ocean.md)
@@ -21,7 +26,7 @@
 npm install
 npm run dev          # http://localhost:5173
 npm run build        # tsc --noEmit && vite build
-npm test             # vitest run（98 个文件 / 952 个用例，2026-12-08 实测全绿）
+npm test             # vitest run（98 个文件 / 923 个用例）
 npm run smoke        # 结构自检：模块、资源、GLB 魔数
 ```
 
@@ -37,11 +42,7 @@ npm run smoke        # 结构自检：模块、资源、GLB 魔数
 | `?alt=<米>` | 出生高度覆盖。近景云带在 `ALT_MIN`–`ALT_MAX` 之间，爬升一整个周期才到，调云不必每次爬 |
 | `?pos=x,y,z` | 直接摆飞机位置，抓帧可复现 |
 | `?puff=0` | 藏掉近景云场，做 paired on/off 差分 |
-| `?palette=<sunset\|roseDawn\|tealNoon\|violetDusk>` | 调色预设（`src/visual-presets.ts`）：日落原帧 / 玫瑰拂晓 / 青昼 / 紫暮。`sunset` = 无补丁原帧 |
-| `?postfx=<sunset\|glowSoft\|crisp\|noDof>` | 后处理预设：原帧 / 柔光 / 脆亮 / 关景深。只有一条渲染管线，开关景深靠一个 uniform 选分支，关掉时景深的两个 pass 都不执行 |
-| `?bloom=<0..1>` / `?dof=0\|1` | 单旋钮覆盖：bloom 阈值 / 景深开关（预设之上再盖一层） |
-| `?dofscale=<0.25..1>` | 景深链输入画面的分辨率比例，缺省 1（全分辨率）；只供抓拍对比或弱机试用 |
-| `?mode=free` | 跳过剧情直接自由飞行。默认地址进剧情《正午之前》；带 `?qa=frozen`、`?land=`、`?debug=`、`?pass=` 的地址也会自动进自由飞行。启动时剧情层会把天色重设（自由飞行为正午），所以地址里的 `?tod=` 不生效；要别的天色请在启动后调 `__porco.qa.setTod(小时)` |
+| `?mode=story` / `?frag=<1..22>` | 进入剧情《正午之前》（不带参数时默认是自由飞行的完整视觉场景；`?mode=free` 仍等价于默认） |
 | `?cam=<lowChase\|highWide\|acro\|dist,height>` | 追机位：预设或 `距离,高度`（如 `?cam=18,3.5`），fovKick/bank 仍归导演逐帧驱动 |
 | `?fov=<30..100>` | 基准垂直 FOV（默认 60），竖屏构图重调时用 |
 | `?feel=v1` | 切回旧版飞行手感与镜头（默认为 v2 手感） |
@@ -81,8 +82,8 @@ __porco.qa.describe()// 抓帧所需的全部可复现信息 + renderer.info
 | `src/sky-track.ts` / `stars.ts` | 昼夜天空调色板轨道（day-night Task 1–7） + 种子化星点层 |
 | `src/sun-state.ts` | 运行时太阳状态（方向/辐亮度），天空/海/霾/灯随轨道联动的唯一锚 |
 | `src/lights.ts` | 日落光照，后端无关；轨道 setter（`setSunLook` / `setAmbience` / `setSunDirection`） |
-| `src/palettes.ts` | 全部颜色的单源：`SKY_PALETTE` / `SEA_PALETTE` / `WAKE_FOAM` / 机库涂装 + 自由调色预设 `PALETTE_PRESETS` |
-| `src/visual-presets.ts` | 自由发挥入口：调色/后处理/机位预设 → 现有管线（`?palette` / `?postfx` / `?cam`），默认全部等于原帧 |
+| `src/palettes.ts` | 全部颜色的单源：`SKY_PALETTE` / `SEA_PALETTE` / `WAKE_FOAM` / 机库涂装（调色预设已废弃） |
+| `src/visual-presets.ts` | 仅保留机位取景预设（`?cam=<preset\|dist,height>`）；调色/后处理预设已废弃 |
 | `src/horizon.ts` | 天穹辉光/日盘的纯函数参考实现（JS 镜像，被 TSL 天穹与多个模块引用） |
 | `src/far-field.ts` | 把天穹壳拖到飞机下方、近景云环面回收 |
 | `src/puff-cloud.ts` | 近景云材质与装配 |
@@ -118,9 +119,9 @@ __porco.qa.describe()// 抓帧所需的全部可复现信息 + renderer.info
 5. **色彩单源**：`palettes.ts`。`HAZE_COLOR === SKY_PALETTE.horizon` 是硬契约
    （远景要溶解进同一个地平线色）；`SUN_POSITION === [60, 35, -280]` 是**默认种子**，
    不再是钉死值——`?sun=` / tod / 调色预设都会动它，`sunDirectionFor()` 保证三路联动。
-   自由发挥走 `?palette=` 预设或 `src/visual-presets.ts`，关系不断就行，具体色号随便换。
+    旧的调色预设已废弃，色号调整直接改这一份单源即可，关系不断就行。
 6. **后处理契约**：bloom 阈值 0.82 是**纪律**（阈值永远压在天空非盘峰值之上），不是数字崇拜。
-   换天空就重跑 `sky-color-js.test.ts` 的 bloom 预算；`?postfx=` / `?bloom=` / `?dof=` 就是给你调的。
+    换天空就重跑 `sky-color-js.test.ts` 的 bloom 预算；调色/后处理预设与 bloom/dof 覆盖开关已废弃。
    `noDof` 是诚实关景深：两个景深 pass 都不执行。别再把 `bokehScale` 置零糊弄了，那样每个 pass 照样跑。
 7. **相机**：`TUNING_RANGES` 已放宽为 distance `[6, 120]` / height `[1, 40]` /
    fovKick `[0, 15]` / bankFollow `[0, 1]`，默认 30/6.8/9/0.28 不变。`?cam=` / `?fov=` 随便玩，

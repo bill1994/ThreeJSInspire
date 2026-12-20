@@ -46,7 +46,7 @@ export async function initCloudReflection(renderer: any) {
   const camera = new THREE.CubeCamera(1, 1800, target as any);
   const capture = new THREE.Scene();
   const pairs = new Map<THREE.Mesh, THREE.Mesh>();
-  const enabled = uniform(0), stage = uniform(0), night = uniform(1);
+  const enabled = uniform(0), stage = uniform(1), night = uniform(1);
   const clear = new THREE.Color(), lastEye = new THREE.Vector3();
   let previous = -Infinity, captures = 0, high = true;
   return {

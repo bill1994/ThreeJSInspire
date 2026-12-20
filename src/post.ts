@@ -30,7 +30,6 @@
  * compatibility mode (older Android), so SMAA does the anti-aliasing on every device.
  */
 import type * as ThreeNS from 'three/webgpu';
-import { parseDofSourceScale } from './qa';
 
 export interface PostFx {
   bloom: boolean;
@@ -134,65 +133,14 @@ export const POST_HIGH: PostFx = {
   // 2026-12-07 (single tier): DOF is back on by default. Wave 2 turned it off to buy the
   // rotating-camera gate (~16 ms of tail), but with the low tier retired there is no
   // cheaper picture to fall back to, and the authored sunset frame is the DOF one — so the
-  // shipped look keeps it. `?dof=0` and the `noDof`/`glowSoft` presets still opt out.
+  // shipped look keeps it. Alternate post presets and URL dof overrides retired.
   dof: true,
   focusDistance: 34,
   focalLength: 420,
   bokehScale: 1.1,
 };
 
-/**
- * Free-play post presets (2026-11-13). `sunset` is the shipped frame: it starts from
- * POST_HIGH, which carries DOF again since 2026-12-07 (wave 2 had dropped it to reach a
- * cheaper tier; that tier is gone — plan section 10). `dof: true` stays explicit so this
- * preset names the look it is instead of inheriting it.
- * Discipline travels with the presets, not just the numbers:
- * - threshold stays above the sky non-disc peak (see the budget table above),
- *   so only the sun disc blooms — verified in `sky-color-js.test.ts`;
- * - `glowSoft`/`crisp` are the same graph with retuned knobs, not a new chain;
- * - `noDof` is the honest way to turn DOF off: `presetUsesDof` flips the branch uniform and
- *   both the DOF node and its source RTT are skipped, instead of zeroing `bokehScale` and
- *   still paying for the blur.
- */
-export const POST_PRESETS = {
-  /** Shipped sunset frame: the flagship DOF look, opted into deliberately. */
-  sunset: { ...POST_HIGH, dof: true },
-  /** Softer glow, tighter threshold — same graph, calmer highlights. */
-  glowSoft: {
-    ...POST_HIGH,
-    bloomStrength: 0.45,
-    bloomRadius: 0.8,
-    bloomThreshold: 0.9,
-    dof: false,
-    bokehScale: 0.6,
-  },
-  /** Punchier sun, leaner halo — still above the non-disc budget. */
-  crisp: {
-    ...POST_HIGH,
-    bloomStrength: 0.9,
-    bloomRadius: 0.4,
-    bloomThreshold: 0.85,
-    dof: true,
-    focalLength: 300,
-    bokehScale: 1.4,
-  },
-  /** Honest DOF-off: both DOF passes are skipped (see the module comment). */
-  noDof: {
-    ...POST_HIGH,
-    dof: false,
-    bokehScale: 0.6,
-  },
-} as const satisfies Record<string, PostFx>;
-
-export type PostPresetName = keyof typeof POST_PRESETS;
-
-/** Resolve a `?postfx=<name>` preset (unknown names fall back to sunset). */
-export function resolvePostPreset(name: string | null | undefined): PostFx {
-  if (typeof name === 'string' && name in POST_PRESETS) {
-    return clampFx({ ...(POST_PRESETS as Record<string, PostFx>)[name] });
-  }
-  return clampFx({ ...POST_HIGH });
-}
+// Free-play post presets retired: POST_HIGH above is the only shipped look.
 
 /**
  * Task 8: far viewZ cutoff for the DOF chain. viewZ is negative (far is more
@@ -210,10 +158,9 @@ export const DOF_FAR_VIEW_Z = -180;
  * chain at ~1.0 ms of render pass at 675x1201, and the frame is vsync-bound
  * with the GPU using barely a third of its budget, so the half-res sampling
  * granularity bought nothing that was visible. The earlier ~8 ms estimate came
- * from a cross-session attribution and did not reproduce. `?dofscale=0.5` keeps
- * the cheaper variant available for weak GPUs; `dof()` derives its sample
- * offsets from 1/size in UV units, so lowering this only coarsens tap density
- * and leaves the apparent bokeh radius alone.
+ * from a cross-session attribution and did not reproduce. The half-resolution
+ * comparison override has been retired; `dof()` derives its sample offsets from
+ * 1/size in UV units.
  */
 export const DOF_SOURCE_SCALE = 1;
 
@@ -386,13 +333,8 @@ export async function initPost(
   // only `autoUpdate === false` short-circuits), so gating the DOF node alone left a whole-screen
   // pass running every frame at a tier whose output never sampled it.
   const dofSource = convertToTexture(litDive);
-  // Source scale for the bokeh chain. Shipped at 1 (see DOF_SOURCE_SCALE); `?dofscale=` lowers it
-  // for a capture or a weak GPU. `setResolutionScale` only reaches the render target of an
-  // auto-resized RTTNode, so the guard keeps a future three release from silently no-op'ing this.
-  // `?dofscale=` wins over the shipped default; capture-only, never a quality tier.
-  const dofScale = parseDofSourceScale(new URLSearchParams(location.search).get('dofscale'))
-    ?? DOF_SOURCE_SCALE;
-  if ((dofSource as any).isRTTNode) (dofSource as any).setResolutionScale(dofScale);
+  // Source scale for the bokeh chain is fixed at the shipped full resolution.
+  if ((dofSource as any).isRTTNode) (dofSource as any).setResolutionScale(DOF_SOURCE_SCALE);
   const dofNode = dof(dofSource, viewZClamped, focus, focal, bokeh); // ⚠️ dof() is the finished image
   // Without DOF the streak layer still reaches the screen: it is the dive's only feedback.
   const postColor = dofEnabled.lessThan(0.5).select(litDive, dofNode);
