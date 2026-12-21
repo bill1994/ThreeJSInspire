@@ -27,4 +27,16 @@ describe('baked tree LOD', () => {
     expect(src).toMatch(/smoothstep\(FAR_TREE_BLEND_NEAR,FAR_TREE_SAMPLE,viewDistance\)/);
     expect(src).toMatch(/const FAR_TREE_BLEND_NEAR = 820;/);
   });
+
+  it('samples the far tile before the LOD branch (WebGPU drops the read inside Else)', () => {
+    // Regression: far trees (>= 900 m) use the nearest tile in the final Else.
+    // On WebGPU a texture.grad() read inside that Else came back with zero
+    // coverage, so islands looked bare until each tree crossed below 900 m.
+    const sample = src.indexOf('const farCrown = sampleView(uv0).toVar();');
+    const branch = src.indexOf('T.If(viewDistance.lessThan(FAR_TREE_BLEND_NEAR)');
+    expect(sample).toBeGreaterThan(-1);
+    expect(branch).toBeGreaterThan(sample);
+    expect(src).toMatch(/\.Else\(\(\) => \{\s*crown\.assign\(farCrown\);/);
+    expect(src).not.toMatch(/\.Else\(\(\) => \{\s*crown\.assign\(sampleView/);
+  });
 });

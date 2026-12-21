@@ -147,9 +147,14 @@ export function oakBillboard(views: THREE.Texture, horizon: THREE.Color, sun?: T
       return T.vec4(pixel.rgb.mul(coverage),coverage);
     }
     const crown = T.vec4(0).toVar();
+    // Sample the nearest tile before the branch. In the WebGPU backend a
+    // texture.grad() read inside the final Else of this T.If chain evaluates to
+    // zero coverage, so every crown past FAR_TREE_SAMPLE silently vanished.
+    // Keeping the read outside the branch also lets the near path reuse it.
+    const farCrown = sampleView(uv0).toVar();
     // Near crowns keep the four-view blend, far ones get a single tile (see FAR_TREE_SAMPLE).
     const nearCrown = () => {
-      const near = T.mix(sampleView(uv0),sampleView(uv1),viewWeights.x).toVar();
+      const near = T.mix(farCrown,sampleView(uv1),viewWeights.x).toVar();
       // At shallow and steep angles only one row is needed.
       T.If(viewWeights.y.greaterThan(0), () => {
         const row = T.vec2(0,1/6);
@@ -164,7 +169,7 @@ export function oakBillboard(views: THREE.Texture, horizon: THREE.Color, sun?: T
       // Taper the tap count across the band instead of switching it in one step.
       crown.assign(T.mix(nearCrown(),sampleView(uv0),T.smoothstep(FAR_TREE_BLEND_NEAR,FAR_TREE_SAMPLE,viewDistance)));
     }).Else(() => {
-      crown.assign(sampleView(uv0));
+      crown.assign(farCrown);
     });
     const cutout = T.float(crown.a.greaterThan(pixelThreshold(17)));
     const opacity = T.mix(cutout,crown.a,visibility.y).mul(visibility.x);
